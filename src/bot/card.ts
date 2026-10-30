@@ -1,0 +1,198 @@
+import { Api, InlineKeyboard } from 'grammy';
+import { bar, cap, esc, fmtNum } from '../lib/format';
+import { FoodItem, qtyLabel, sumItems } from '../lib/nutrition';
+import { localDate, localHour, MEAL_TYPES, MealType, mealTypeForHour } from '../lib/time';
+import { dayKcal, insertMeals } from '../services/meals';
+import {
+    addItems,
+    createSession,
+    listItems,
+    Session,
+    SessionItem,
+    updateItem,
+    updateItems,
+    updateSession,
+} from '../services/sessions';
+import type { User } from '../services/users';
+import type { BotContext } from './types';
+import { safeEdit, truncate } from './util';
+
+const MEAL_EMOJI: Record<MealType, string> = { breakfast: '🍳', lunch: '🍛', snack: '🍪', dinner: '🌙' };
+
+export const nextMealType = (t: MealType): MealType => MEAL_TYPES[(MEAL_TYPES.indexOf(t) + 1) % MEAL_TYPES.length];
+
+export const progressLine = (kcal: number, goal: number): string => {
+    const pct = goal > 0 ? (kcal / goal) * 100 : 0;
+    const left = goal - kcal;
+    return `📊 Today: <b>${kcal}</b> / ${goal} kcal ${bar(pct)} · ${left >= 0 ? `${left} left` : `${-left} over`}`;
+};
+
+const macroLine = (t: { protein_g: number; carbs_g: number; fat_g: number }): string =>
+    `P ${fmtNum(t.protein_g)}g · C ${fmtNum(t.carbs_g)}g · F ${fmtNum(t.fat_g)}g`;
+
+export function renderCard(
+    session: Session,
+    items: SessionItem[],
+    o: { goal: number; dayKcal: number | null },
+): { text: string; kb: InlineKeyboard } {
+    const sid = session.id;
+    const visible = items.filter(i => i.status !== 'removed');
+    const removed = items.length - visible.length;
+    const pendingSelected = visible.filter(i => i.status === 'pending' && i.selected);
+    const sel = sumItems(pendingSelected);
+
+    const lines: string[] = [
+        `${session.source === 'photo' ? '📸' : '💬'} <b>${visible.length} item${visible.length === 1 ? '' : 's'}</b> · ${MEAL_EMOJI[session.meal_type]} ${cap(session.meal_type)}`,
+        '',
+    ];
+    visible.forEach((it, n) => {
+        const mark = it.status === 'logged' ? '✅' : it.selected ? '☑' : '☐';
+        lines.push(`${mark} ${n + 1}. ${esc(it.dish)} (${esc(qtyLabel(it.qty, it.unit))}) — ${it.kcal} kcal`);
+    });
+    if (visible.length === 0) lines.push('No items left. Add food or press Done.');
+    lines.push('');
+    lines.push(`Selected: <b>${sel.kcal} kcal</b> · ${macroLine(sel)}`);
+    if (o.dayKcal !== null) lines.push(progressLine(o.dayKcal, o.goal));
+
+    const kb = new InlineKeyboard();
+    for (const it of visible) {
+        if (it.status === 'logged') {
+            kb.text(`✅ ${truncate(it.dish, 22)} · ${it.kcal}`, 'z').text('↩ Undo', `u:${sid}:${it.id}`).row();
+        } else {
+            kb.text(`${it.selected ? '☑' : '☐'} ${truncate(it.dish, 20)} · ${it.kcal}`, `t:${sid}:${it.id}`)
+                .text('✏️', `e:${sid}:${it.id}`)
+                .text('🗑', `x:${sid}:${it.id}`)
+                .row();
+        }
+    }
+    kb.text('Select all', `a:${sid}`).text('Clear', `c:${sid}`).row();
+    kb.text(`🍽 ${cap(session.meal_type)} ▾`, `m:${sid}`).text('➕ Add food', `n:${sid}`).row();
+    if (removed > 0) kb.text(`↩ Restore removed (${removed})`, `r:${sid}`).row();
+    kb.text(`✅ Log selected (${sel.kcal})`, `l:${sid}`).text('Log all', `L:${sid}`).row();
+    kb.text('🏁 Done', `d:${sid}`).text('✖ Cancel', `k:${sid}`);
+
+    return { text: lines.join('\n'), kb };
+}
+
+export function renderEdit(session: Session, item: SessionItem): { text: string; kb: InlineKeyboard } {
+    const sid = session.id;
+    const text =
+        `✏️ <b>Edit: ${esc(item.dish)}</b>\n` +
+        `${esc(qtyLabel(item.qty, item.unit))} · <b>${item.kcal} kcal</b> · ${macroLine(item)}`;
+    const kb = new InlineKeyboard()
+        .text('½×', `s:${sid}:${item.id}:h`)
+        .text('−', `s:${sid}:${item.id}:m`)
+        .text(qtyLabel(item.qty, item.unit), 'z')
+        .text('+', `s:${sid}:${item.id}:p`)
+        .text('2×', `s:${sid}:${item.id}:d`)
+        .row()
+        .text('⌨️ Type amount', `ty:${sid}:${item.id}`)
+        .row()
+        .text('⬅ Back', `b:${sid}`);
+    return { text, kb };
+}
+
+export function renderDone(
+    session: Session,
+    items: SessionItem[],
+    totalKcalToday: number,
+    goal: number,
+): { text: string; kb?: InlineKeyboard } {
+    const logged = items.filter(i => i.status === 'logged');
+    if (logged.length === 0) return { text: 'Nothing was logged.' };
+
+    const sum = sumItems(logged);
+    const lines = [
+        `✅ <b>${cap(session.meal_type)} logged</b>`,
+        ...logged.map(i => `• ${esc(i.dish)} (${esc(qtyLabel(i.qty, i.unit))}) — ${i.kcal} kcal`),
+        '',
+        `This meal: <b>${sum.kcal} kcal</b> · ${macroLine(sum)}`,
+        progressLine(totalKcalToday, goal),
+    ];
+    const kb = new InlineKeyboard().text('↩ Undo meal', `um:${session.id}`).text('📅 Today', 'td');
+    return { text: lines.join('\n'), kb };
+}
+
+/** Builds the card (or the edit view) from the current database state. */
+export async function buildCard(session: Session, user: User, editItemId?: number): Promise<{ text: string; kb: InlineKeyboard }> {
+    const items = await listItems(session.id);
+    if (editItemId !== undefined) {
+        const item = items.find(i => i.id === editItemId);
+        if (item && item.status === 'pending') return renderEdit(session, item);
+    }
+    const anyLogged = items.some(i => i.status === 'logged');
+    const kcal = anyLogged ? await dayKcal(user.chat_id, localDate(user.tz)) : null;
+    return renderCard(session, items, { goal: user.daily_goal_kcal, dayKcal: kcal });
+}
+
+export async function refreshCard(api: Api, session: Session, user: User, messageId: number, editItemId?: number): Promise<void> {
+    const { text, kb } = await buildCard(session, user, editItemId);
+    await safeEdit(api, user.chat_id, messageId, text, kb);
+}
+
+/** Creates a log session from estimated items and shows its card. */
+export async function createCard(
+    ctx: BotContext,
+    items: FoodItem[],
+    source: Session['source'],
+    placeholderId?: number,
+): Promise<void> {
+    const user = ctx.user;
+    const session = await createSession(user.chat_id, mealTypeForHour(localHour(user.tz)), source);
+    await addItems(session.id, items);
+    const { text, kb } = await buildCard(session, user);
+
+    let messageId: number;
+    if (placeholderId !== undefined) {
+        await safeEdit(ctx.api, user.chat_id, placeholderId, text, kb);
+        messageId = placeholderId;
+    } else {
+        const sent = await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+        messageId = sent.message_id;
+    }
+    await updateSession(session.id, { message_id: messageId });
+}
+
+/**
+ * Saves the selected pending items in one batch insert. Returns a toast when
+ * nothing (or not everything) could be saved.
+ */
+export async function logPending(session: Session, user: User, all: boolean): Promise<string | undefined> {
+    const items = await listItems(session.id);
+    let pending = items.filter(i => i.status === 'pending');
+
+    if (all) {
+        await updateItems(
+            pending.filter(i => !i.selected).map(i => i.id),
+            { selected: true },
+        );
+        pending = pending.map(i => ({ ...i, selected: true }));
+    }
+
+    const chosen = pending.filter(i => i.selected);
+    if (chosen.length === 0) return 'Select at least one item first';
+
+    const date = localDate(user.tz);
+    const saved = await insertMeals(
+        chosen.map(i => ({
+            chat_id: user.chat_id,
+            dish: i.dish,
+            qty_label: qtyLabel(i.qty, i.unit),
+            kcal: i.kcal,
+            protein_g: i.protein_g,
+            carbs_g: i.carbs_g,
+            fat_g: i.fat_g,
+            meal_type: session.meal_type,
+            source: session.source,
+            local_date: date,
+            session_item_id: i.id,
+        })),
+    );
+
+    const mealByItem = new Map(saved.map(s => [s.session_item_id, s.id]));
+    for (const it of chosen) {
+        const mealId = mealByItem.get(it.id);
+        if (mealId !== undefined) await updateItem(it.id, { status: 'logged', meal_id: mealId, selected: false });
+    }
+    return saved.length < chosen.length ? 'Some items could not be saved, please try again' : undefined;
+}

@@ -1,26 +1,33 @@
+import crypto from 'crypto';
 import express from 'express';
-import dotenv from 'dotenv';
-import { verifyMetaSignature } from './middleware/verifySignature';
-import { errorHandler } from './middleware/errorHandler';
-import { webhookRouter } from './controllers/webhook';
+import type { Bot } from 'grammy';
+import { config } from './config';
+import type { BotContext } from './bot/types';
 
-// Load environment variables immediately
-dotenv.config();
+function safeEqual(a: string | undefined, b: string): boolean {
+    if (!a) return false;
+    const ab = Buffer.from(a);
+    const bb = Buffer.from(b);
+    return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
 
-const app = express();
+export function createApp(bot: Bot<BotContext>) {
+    const app = express();
+    app.use(express.json({ limit: '1mb' }));
 
-// Webhook route - using JSON parser with signature verification
-app.use('/webhook', express.json({ verify: verifyMetaSignature }), webhookRouter);
+    app.get('/health', (_req, res) => {
+        res.status(200).json({ status: 'ok' });
+    });
 
-// Middleware for other generic routes
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+    app.post('/telegram', (req, res) => {
+        if (!safeEqual(req.header('x-telegram-bot-api-secret-token'), config.webhookSecret)) {
+            res.sendStatus(403);
+            return;
+        }
+        // Acknowledge first; Gemini calls can take longer than Telegram will wait.
+        res.sendStatus(200);
+        bot.handleUpdate(req.body).catch(err => console.error('Update failed:', err));
+    });
 
-// Basic health check endpoint to verify server is running
-app.get('/health', (req, res) => {
-    res.status(200).json({ status: 'ok', message: 'Server is healthy' });
-});
-
-app.use(errorHandler);
-
-export default app;
+    return app;
+}

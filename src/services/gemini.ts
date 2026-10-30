@@ -1,106 +1,180 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
+import { config } from '../config';
+import { FoodItem, sanitizeItem, sanitizeItems } from '../lib/nutrition';
 
-const apiKey = process.env.GEMINI_API_KEY!;
-const ai = new GoogleGenAI({ apiKey });
+const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
 
-export async function analyzeMealImage(imageBuffer: Buffer, mimeType: string) {
-    const prompt = `Identify ALL individual food items in this image separately. Estimate portion and nutrition for each relative to a standard portion.
-    If there are multiple pieces of the same item (e.g. 2 idlis, 3 cookies), strictly include the exact count and quantity inside the "dish" name!
-    Return ONLY a valid JSON Array of objects matching exactly this structure, nothing else:
-    [
-      { "dish": "Apple (1 medium)", "kcal": 95, "protein_g": 0, "carbs_g": 25, "fat_g": 0 },
-      { "dish": "Idli (2 pieces)", "kcal": 120, "protein_g": 4, "carbs_g": 24, "fat_g": 1 }
-    ]`;
+const TIMEOUT_MS = 45_000;
 
-    const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: [
-            {
-                role: 'user',
-                parts: [
-                    { inlineData: { data: imageBuffer.toString('base64'), mimeType } },
-                    { text: prompt }
-                ]
-            }
-        ]
-    });
-
-    const responseText = response.text || "[]";
-    const cleanedJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-    return JSON.parse(cleanedJson);
-}
-
-export async function analyzeDietConversation(userText: string, mealsString: string, dailySum: number, goal: number, weeklySummary: string): Promise<{ reply: string, mealToLog?: any }> {
-    console.log('Asking Gemini for conversational coaching...');
-
-    const prompt = `You are a supportive, concise WhatsApp weight loss coach. 
-STRICT GROUNDING RULES:
-- The ONLY source of truth for the user's progress is: Goal: ${goal} kcal, Consumed: ${dailySum} kcal.
-- Do NOT invent or estimate a daily total. If the data says ${dailySum}, you must use ${dailySum}.
-- Use the following meal log for today's history:
-${mealsString}
-- Use this weekly performance:
-${weeklySummary}
-
-The user just sent you: "${userText}"
-
-YOUR TASKS:
-1. LOGGING: If the user clearly states they ATE or WANT TO LOG a food (e.g. "ate one banana", "log coffee"), return:
-[LOG_MEAL: {"dish": "Banana (1 piece)", "kcal": 105, "protein_g": 1, "carbs_g": 27, "fat_g": 0}]
-Only log if it is an explicit action. Do NOT log if they are just asking a question (e.g. "How many calories in a banana?").
-
-2. COACHING: If they ask for a summary, progress, or advice, use the STRICT GROUNDING data. If they've eaten nothing, acknowledge they are starting fresh.
-
-3. SUGGESTIONS: If they type "/suggest", recommend a meal within their remaining ${goal - dailySum} kcal balance. Be specific.
-
-Reply strictly as the coach. Use emojis. Keep it very concise (1-2 sentences where possible).`;
-
-    const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt
-    });
-
-    const reply = response.text || "I'm having trouble thinking of a reply right now.";
-
-    // Parse out potential LOG_MEAL signal
-    let mealToLog = null;
-    const logMatch = reply.match(/\[LOG_MEAL:\s*({.*?})\]/);
-    if (logMatch) {
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
         try {
-            mealToLog = JSON.parse(logMatch[1]);
-        } catch (e) {
-            console.error("Failed to parse meal log from AI reply");
+            return await Promise.race([
+                fn(),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Gemini request timed out')), TIMEOUT_MS)),
+            ]);
+        } catch (err) {
+            const msg = String((err as Error)?.message ?? err);
+            const transient = /503|429|UNAVAILABLE|overloaded|RESOURCE_EXHAUSTED/i.test(msg);
+            if (attempt >= 2 || !transient) throw err;
+            await new Promise(r => setTimeout(r, 1500));
         }
     }
-
-    // Clean the signal out of the user-visible reply
-    const cleanReply = reply.replace(/\[LOG_MEAL:.*?\]/, '').trim();
-
-    return { reply: cleanReply, mealToLog };
 }
 
-export async function parseUserFoodSelection(userText: string, cachedItems: any[]): Promise<any> {
-    const prompt = `The user was presented with this menu of detected foods:
-${JSON.stringify(cachedItems, null, 2)}
+const foodItemSchema = {
+    type: Type.OBJECT,
+    properties: {
+        dish: { type: Type.STRING },
+        qty: { type: Type.NUMBER },
+        unit: { type: Type.STRING },
+        kcal: { type: Type.NUMBER },
+        protein_g: { type: Type.NUMBER },
+        carbs_g: { type: Type.NUMBER },
+        fat_g: { type: Type.NUMBER },
+    },
+    required: ['dish', 'qty', 'unit', 'kcal', 'protein_g', 'carbs_g', 'fat_g'],
+};
 
-The user replied with this text: "${userText}"
+const ITEM_RULES = `For each distinct food item give: "dish" (name only, no quantity), "qty" (number of units), "unit" (e.g. "pieces", "bowl", "cup", "g", "serving"), and the TOTAL kcal, protein_g, carbs_g and fat_g for that quantity. Use typical Indian portion sizes when the food is Indian.`;
 
-Is the user trying to make a selection or add foods from this menu? (e.g. "3", "add 4", "number 2", "1 and 4").
-If YES: Figure out exactly which items they are selecting. If they specify a quantity, mathematically multiply the kcal and macros. Return ONLY a valid formatted JSON Array of the items they ate.
-If NO (e.g. the user is asking a general question, asking for a summary, or conversational chatting): Return EXACTLY this strict string: EXIT_CACHE`;
-
-    const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt
-    });
-
-    const responseText = (response.text || "").trim();
-    if (responseText.includes('EXIT_CACHE')) return 'EXIT_CACHE';
-
-    const cleanedJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+async function generateJson(contents: unknown, schema: unknown): Promise<any> {
+    const res = await withRetry(() =>
+        ai.models.generateContent({
+            model: config.geminiModel,
+            contents: contents as any,
+            config: { responseMimeType: 'application/json', responseSchema: schema as any, temperature: 0.2 },
+        }),
+    );
     try {
-        return JSON.parse(cleanedJson);
-    } catch (err) {
-        return [];
+        return JSON.parse(res.text ?? 'null');
+    } catch {
+        throw new Error('Gemini returned invalid JSON');
     }
+}
+
+export type PhotoKind = 'food' | 'body_scan';
+
+export interface BodyScan {
+    weight_kg: number | null;
+    skeletal_muscle_kg: number | null;
+    body_fat_pct: number | null;
+    height_cm: number | null;
+}
+
+export type PhotoAnalysis =
+    | { type: 'food'; items: FoodItem[] }
+    | { type: 'body_scan'; body: BodyScan }
+    | { type: 'unclear' };
+
+const nullableNumber = { type: Type.NUMBER, nullable: true };
+
+export async function analyzePhoto(image: Buffer, mimeType: string, hint?: string, forced?: PhotoKind): Promise<PhotoAnalysis> {
+    const forcedLine = forced ? `The user says this image is a ${forced === 'food' ? 'meal / food' : 'body-composition scale or weighing-scale display'}; classify it that way.` : '';
+    const hintLine = hint ? `The user's caption: "${hint.slice(0, 200)}".` : '';
+
+    const prompt = `Classify the image as "food" (a meal, dish or drink), "body_scan" (a screen or printout of a body-composition analyser such as InBody, or a weighing-scale display), or "unclear".
+${forcedLine} ${hintLine}
+If "food": list every distinct item separately in "items". ${ITEM_RULES}
+If "body_scan": fill "body" by reading the values exactly as displayed: weight in kg, skeletal muscle mass in kg, percent body fat, and height in cm. Use null for anything that is not clearly legible. Never guess, infer or calculate a value.`;
+
+    const schema = {
+        type: Type.OBJECT,
+        properties: {
+            image_type: { type: Type.STRING, enum: ['food', 'body_scan', 'unclear'] },
+            items: { type: Type.ARRAY, items: foodItemSchema },
+            body: {
+                type: Type.OBJECT,
+                nullable: true,
+                properties: {
+                    weight_kg: nullableNumber,
+                    skeletal_muscle_kg: nullableNumber,
+                    body_fat_pct: nullableNumber,
+                    height_cm: nullableNumber,
+                },
+            },
+        },
+        required: ['image_type'],
+    };
+
+    const json = await generateJson(
+        [{ role: 'user', parts: [{ inlineData: { data: image.toString('base64'), mimeType } }, { text: prompt }] }],
+        schema,
+    );
+
+    const kind = forced ?? json?.image_type;
+    if (kind === 'food') return { type: 'food', items: sanitizeItems(json?.items) };
+    if (kind === 'body_scan') {
+        const b = json?.body ?? {};
+        const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+        return {
+            type: 'body_scan',
+            body: {
+                weight_kg: n(b.weight_kg),
+                skeletal_muscle_kg: n(b.skeletal_muscle_kg),
+                body_fat_pct: n(b.body_fat_pct),
+                height_cm: n(b.height_cm),
+            },
+        };
+    }
+    return { type: 'unclear' };
+}
+
+export type TextIntent = 'log_food' | 'question' | 'other';
+
+/** Classifies a free-text message and, when it logs food, estimates the items. */
+export async function parseTextMessage(text: string, forceFood = false): Promise<{ intent: TextIntent; items: FoodItem[] }> {
+    const prompt = `Classify the user's message to a calorie-tracking bot.
+- "log_food": the user says they ate/drank something or explicitly asks to log it (e.g. "ate 2 dosa and chutney", "log a coffee").${forceFood ? ' The user is describing food to add, so treat it as log_food.' : ''}
+- "question": a question or request for advice/summary (including "how many calories in a banana?" - asking is NOT logging).
+- "other": anything else.
+Only for "log_food" fill "items". ${ITEM_RULES}
+
+Message: "${text.slice(0, 500)}"`;
+
+    const schema = {
+        type: Type.OBJECT,
+        properties: {
+            intent: { type: Type.STRING, enum: ['log_food', 'question', 'other'] },
+            items: { type: Type.ARRAY, items: foodItemSchema },
+        },
+        required: ['intent'],
+    };
+
+    const json = await generateJson(prompt, schema);
+    const intent: TextIntent = forceFood ? 'log_food' : json?.intent === 'log_food' || json?.intent === 'question' ? json.intent : 'other';
+    return { intent, items: intent === 'log_food' ? sanitizeItems(json?.items) : [] };
+}
+
+/** Re-estimates one item for a new amount typed by the user (e.g. "1/2 bowl"). */
+export async function reestimateItem(item: FoodItem, amountText: string): Promise<FoodItem | null> {
+    const prompt = `The food item "${item.dish}" was logged as ${item.qty} ${item.unit} (${item.kcal} kcal). The user now says the amount is: "${amountText.slice(0, 100)}".
+Return that single item with the new "qty" and "unit" and the TOTAL kcal, protein_g, carbs_g and fat_g for the new amount.`;
+    const json = await generateJson(prompt, foodItemSchema);
+    return sanitizeItem({ ...json, dish: item.dish });
+}
+
+async function generateText(prompt: string): Promise<string> {
+    const res = await withRetry(() => ai.models.generateContent({ model: config.geminiModel, contents: prompt }));
+    return (res.text ?? '').trim();
+}
+
+export async function answerQuestion(question: string, context: string): Promise<string> {
+    const prompt = `You are a supportive, concise Telegram nutrition coach.
+STRICT GROUNDING: the ONLY source of truth about the user's numbers is the data below. Never invent or estimate their totals, weights or trends; if the data does not contain it, say you don't have it.
+Reply in plain text with no markdown or HTML, at most 3 short sentences, a couple of emojis at most.
+
+DATA:
+${context}
+
+User: "${question.slice(0, 500)}"`;
+    return (await generateText(prompt)) || "I'm having trouble thinking of a reply right now.";
+}
+
+export async function suggestMeal(remainingKcal: number, mealsToday: string): Promise<string> {
+    const prompt = `Suggest one specific meal or snack (with rough kcal) for someone with ${Math.max(0, remainingKcal)} kcal left today.
+Meals already eaten today:
+${mealsToday}
+Reply in plain text, no markdown, 1-2 short sentences, one emoji.`;
+    return (await generateText(prompt)) || 'I could not come up with a suggestion right now.';
 }
