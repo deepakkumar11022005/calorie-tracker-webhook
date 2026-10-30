@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.idea
+.env
+.env.*
+!.env.example
+legacy
+test
+README.md
+Dockerfile
+.dockerignore

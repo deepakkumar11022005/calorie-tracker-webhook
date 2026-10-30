@@ -1,0 +1,25 @@
+# Render Blueprint: creates the web service from the Dockerfile.
+# Secrets (sync: false) are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: calorie-tracker-bot
+    runtime: docker
+    # Needs an always-on instance: free web services sleep, and a sleeping bot misses messages.
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_CHAT_ID
+        sync: false
+      # Only A-Z a-z 0-9 _ - are allowed. Generate with: openssl rand -hex 32
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      # PUBLIC_URL is not needed: Render's RENDER_EXTERNAL_URL is picked up automatically.

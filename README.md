@@ -22,7 +22,7 @@ Nutrition is estimated by **Google Gemini**, data is stored in **Supabase (Postg
 10. [Time zones and "today"](#10-time-zones-and-today)
 11. [Error handling and reliability](#11-error-handling-and-reliability)
 12. [Security](#12-security)
-13. [Setup](#13-setup)
+13. [Setup](#13-setup) · [Deployment (Railway / Render)](#deployment-railway-or-render)
 14. [Configuration reference](#14-configuration-reference)
 15. [Running, building and testing](#15-running-building-and-testing)
 16. [Project structure](#16-project-structure)
@@ -485,6 +485,65 @@ Message your bot `/start`, then send a meal photo, type `ate 2 idli`, run `/weig
 
 ---
 
+## Deployment (Railway or Render)
+
+The repo ships a `Dockerfile` (multi-stage: compile TypeScript, then a slim production image running as a non-root user) and a `render.yaml` blueprint. Both platforms give you HTTPS automatically, which Telegram's webhook requires.
+
+**Use an always-on instance and exactly one replica.** A sleeping or scaled-to-zero service misses messages, and the update dedupe, per-chat queue and AI rate limit are in memory (see [Security](#12-security)). Check each platform's current pricing for the cheapest always-on plan.
+
+### Before you deploy
+1. **Database:** run the Telegram section of [`schema.sql`](schema.sql) in the Supabase SQL editor. The app checks all six tables at startup and exits with a clear message if one is missing.
+2. **Secrets ready:** bot token, your chat ID, Gemini key, Supabase URL and **service-role** key.
+3. **Webhook secret:** generate one that only uses allowed characters (`A-Z a-z 0-9 _ -`):
+   ```bash
+   openssl rand -hex 32
+   ```
+4. **Code on GitHub:** commit and push to the repository you will connect (`.env` is git-ignored and is never pushed or built into the image).
+
+### Railway
+1. New Project → **Deploy from GitHub repo** → pick this repo. Railway detects the `Dockerfile`.
+2. **Variables:** add `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`.
+3. **Settings → Networking → Generate Domain.** The app reads `RAILWAY_PUBLIC_DOMAIN` automatically, so `PUBLIC_URL` is not needed. (Redeploy after generating the domain so it is picked up.)
+4. Keep **1 replica**. Optionally set the health check path to `/health`.
+
+### Render
+1. **New → Blueprint** and select this repo (it reads `render.yaml`), or create a **Web Service** with runtime **Docker**.
+2. Enter the secret values when prompted. Choose an **always-on** instance type (not the free one).
+3. `RENDER_EXTERNAL_URL` is picked up automatically, so `PUBLIC_URL` is not needed. Health check path: `/health`.
+
+### What happens on start
+```
+checkDatabase()  → all tg_* tables reachable? (exit with a clear message if not)
+bot.init()       → validates the bot token, registers the command menu
+HTTP server      → serves GET /health and POST /telegram (secret-checked)
+setWebhook()     → registers <public URL>/telegram with your secret token
+```
+On redeploy the platform sends `SIGTERM`; the app stops accepting new requests and exits cleanly.
+
+### Verify it works
+1. Open the service logs. You should see `Bot @<name> ready`, `Server is running on port …` and `Webhook set to https://…/telegram`.
+2. Open `https://<your-domain>/health`. It should return `{"status":"ok"}`.
+3. Optionally ask Telegram what it sees (replace `<TOKEN>`; do not paste the result anywhere public):
+   ```bash
+   curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
+   ```
+   `url` should be your domain, `pending_update_count` should be near 0, and `last_error_message` should be empty.
+4. Message the bot `/start`, then `/weight 100`, send a meal photo, and open `/today` and `/trend`.
+
+### Updating and rollback
+Push to the connected branch and the platform redeploys (`autoDeploy` is on in `render.yaml`). To roll back, redeploy a previous deployment from the platform dashboard. Database changes are not rolled back automatically.
+
+### Common deployment problems
+| Symptom | Fix |
+|---|---|
+| Deploy crashes immediately | Read the log: a missing variable or the database check names exactly what to fix. |
+| `/health` works but the bot is silent | No webhook registered: the log says "No public URL found". Generate the Railway domain (then redeploy) or set `PUBLIC_URL`. |
+| Telegram reports `403` in `last_error_message` | `TELEGRAM_WEBHOOK_SECRET` changed after the webhook was registered. Redeploy so it is re-registered. |
+| Messages arrive late or twice after idle periods | The instance is sleeping or has several replicas. Use an always-on plan with 1 replica. |
+| Bot ignores you | `TELEGRAM_ALLOWED_CHAT_ID` is not your numeric chat ID. The log shows "Ignoring update from chat …". |
+
+---
+
 ## 14. Configuration reference
 
 | Variable | Required | Description |
@@ -496,7 +555,7 @@ Message your bot `/start`, then send a meal photo, type `ate 2 idli`, run `/weig
 | `GEMINI_MODEL` | no | Defaults to `gemini-2.5-flash`. |
 | `SUPABASE_URL` | yes | Project URL. |
 | `SUPABASE_KEY` | yes | **Service-role** key (server-side only). |
-| `PUBLIC_URL` | webhook mode | Public HTTPS base URL, no trailing slash. |
+| `PUBLIC_URL` | webhook mode | Public HTTPS base URL, no trailing slash. Auto-detected from `RENDER_EXTERNAL_URL` or `RAILWAY_PUBLIC_DOMAIN` when hosted there. |
 | `USE_POLLING` | no | `true` for long polling instead of a webhook. |
 | `PORT` | no | HTTP port, default `3000`. |
 
