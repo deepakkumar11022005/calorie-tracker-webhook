@@ -137,6 +137,20 @@ export async function refreshCard(api: Api, session: Session, user: User, messag
     await safeEdit(api, user.chat_id, messageId, text, kb);
 }
 
+/**
+ * Sends the card again as the newest message and removes the old one. Used after the user
+ * types an answer (add food, edit amount): the old card is far up the chat by then, so an
+ * in-place edit would change something they can no longer see.
+ */
+export async function moveCardToBottom(ctx: BotContext, session: Session, editItemId?: number): Promise<void> {
+    const user = ctx.user;
+    const { text, kb } = await buildCard(session, user, editItemId);
+    const sent = await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+    await updateSession(session.id, { message_id: sent.message_id });
+    if (session.message_id) await ctx.api.deleteMessage(user.chat_id, session.message_id).catch(() => {});
+    session.message_id = sent.message_id;
+}
+
 /** Creates a log session from estimated items and shows its card. */
 export async function createCard(
     ctx: BotContext,

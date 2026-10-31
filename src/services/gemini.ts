@@ -6,6 +6,9 @@ const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
 
 const TIMEOUT_MS = 45_000;
 
+/** Flash models "think" by default, which adds many seconds to simple parsing; turn it off. */
+const fast = /flash/i.test(config.geminiModel) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+
 async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
         try {
@@ -43,7 +46,7 @@ async function generateJson(contents: unknown, schema: unknown): Promise<any> {
         ai.models.generateContent({
             model: config.geminiModel,
             contents: contents as any,
-            config: { responseMimeType: 'application/json', responseSchema: schema as any, temperature: 0.2 },
+            config: { responseMimeType: 'application/json', responseSchema: schema as any, temperature: 0.2, ...fast },
         }),
     );
     try {
@@ -155,7 +158,7 @@ Return that single item with the new "qty" and "unit" and the TOTAL kcal, protei
 }
 
 async function generateText(prompt: string): Promise<string> {
-    const res = await withRetry(() => ai.models.generateContent({ model: config.geminiModel, contents: prompt }));
+    const res = await withRetry(() => ai.models.generateContent({ model: config.geminiModel, contents: prompt, config: { ...fast } }));
     return (res.text ?? '').trim();
 }
 

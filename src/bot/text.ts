@@ -4,7 +4,7 @@ import { addItems, getItem, getSession, isExpired, updateItem } from '../service
 import { allowAiCall } from '../services/telegramFiles';
 import { Awaiting, setAwaiting } from '../services/users';
 import { buildCoachContext } from './coach';
-import { createCard, refreshCard } from './card';
+import { createCard, moveCardToBottom } from './card';
 import { applySetting } from './settings';
 import type { BotContext } from './types';
 import { cancelKb } from './util';
@@ -25,18 +25,30 @@ async function addFoodFromText(ctx: BotContext, aw: Extract<Awaiting, { type: 'a
         return;
     }
 
-    await ctx.replyWithChatAction('typing');
-    const { items } = await parseTextMessage(text, true);
-    if (items.length === 0) {
-        await ctx.reply("I couldn't work out any food from that. Try again (e.g. 'rasam 1 cup'), or tap ✖ Cancel.", {
-            reply_markup: cancelKb(),
-        });
-        return;
-    }
+    // Gemini can take several seconds; show that the message arrived.
+    const working = await ctx.reply('⏳ Adding…');
+    const started = Date.now();
+    const clear = () => ctx.api.deleteMessage(user.chat_id, working.message_id).catch(() => {});
+    try {
+        const { items } = await parseTextMessage(text, true);
+        console.log(`add_item: ${items.length} item(s) for session ${session.id} in ${Date.now() - started} ms`);
+        if (items.length === 0) {
+            await clear();
+            await ctx.reply("I couldn't work out any food from that. Try again (e.g. 'rasam 1 cup'), or tap ✖ Cancel.", {
+                reply_markup: cancelKb(),
+            });
+            return;
+        }
 
-    await addItems(session.id, items);
-    await setAwaiting(user, null);
-    await refreshCard(ctx.api, session, user, session.message_id);
+        await addItems(session.id, items);
+        await setAwaiting(user, null);
+        await moveCardToBottom(ctx, session);
+        await clear();
+    } catch (err) {
+        console.error('add_item failed:', err);
+        await clear();
+        throw err;
+    }
 }
 
 async function editItemFromText(ctx: BotContext, aw: Extract<Awaiting, { type: 'edit_item' }>, text: string): Promise<void> {
@@ -74,7 +86,7 @@ async function editItemFromText(ctx: BotContext, aw: Extract<Awaiting, { type: '
 
     await updateItem(item.id, patch);
     await setAwaiting(user, null);
-    await refreshCard(ctx.api, session, user, session.message_id, item.id);
+    await moveCardToBottom(ctx, session, item.id);
 }
 
 /** Routes a text message that answers a pending prompt. Returns true when it was handled. */

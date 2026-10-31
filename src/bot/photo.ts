@@ -2,7 +2,7 @@ import { analyzePhoto, PhotoKind } from '../services/gemini';
 import { addItems, getSession, isExpired } from '../services/sessions';
 import { allowAiCall, downloadTelegramFile } from '../services/telegramFiles';
 import { setAwaiting } from '../services/users';
-import { createCard, refreshCard } from './card';
+import { createCard, moveCardToBottom } from './card';
 import type { BotContext } from './types';
 import { safeEdit } from './util';
 import { showBodyScan } from './weight';
@@ -57,7 +57,7 @@ export async function handlePhoto(ctx: BotContext): Promise<void> {
                 if (session && session.status === 'open' && !isExpired(session) && session.message_id) {
                     await addItems(session.id, result.items);
                     await setAwaiting(user, null);
-                    await refreshCard(ctx.api, session, user, session.message_id);
+                    await moveCardToBottom(ctx, session);
                     await ctx.api.deleteMessage(user.chat_id, placeholderId).catch(() => {});
                     return;
                 }
