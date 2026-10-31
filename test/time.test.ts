@@ -27,6 +27,8 @@ test('meal type by hour', () => {
     assert.equal(mealTypeForHour(13), 'lunch');
     assert.equal(mealTypeForHour(17), 'snack');
     assert.equal(mealTypeForHour(21), 'dinner');
+    assert.equal(mealTypeForHour(23), 'midnight_snack');
+    assert.equal(mealTypeForHour(2), 'midnight_snack');
 });
 
 test('timezone validation', () => {

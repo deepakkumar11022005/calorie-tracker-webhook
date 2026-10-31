@@ -78,7 +78,7 @@ export function trendKb(period: Period, offset: number): InlineKeyboard {
     (['w', 'm', 'q'] as Period[]).forEach(p => kb.text(`${p === period ? '✓ ' : ''}${PERIOD_CFG[p].name}`, `tr:${p}:0`));
     kb.row().text('⬅ Earlier', `tr:${period}:${offset + 1}`);
     if (offset > 0) kb.text('Later ➡', `tr:${period}:${offset - 1}`);
-    kb.row().text('🗑 Manage weights', `mw:${period}:${offset}`).text('📅 Today', 'td');
+    kb.row().text('❌ Manage weights', `mw:${period}:${offset}`).text('📅 Today', 'td');
     return kb;
 }
 
@@ -108,11 +108,11 @@ export async function renderManageWeights(
 
     const kb = new InlineKeyboard();
     for (const e of entries.slice(-20)) {
-        kb.text(truncate(`🗑 ${fmtDay(e.local_date)} · ${e.weight_kg} kg`, 30), `wd:${e.id}:${period}:${offset}`).row();
+        kb.text(truncate(`❌ ${fmtDay(e.local_date)} · ${e.weight_kg} kg`, 30), `wd:${e.id}:${period}:${offset}`).row();
     }
     kb.text('⬅ Back', `tr:${period}:${offset}`);
     const text = entries.length
-        ? `🗑 <b>Tap a weight to delete it</b>\n<i>${fmtRange(start, end)}</i>`
+        ? `❌ <b>Tap a weight to delete it</b>\n<i>${fmtRange(start, end)}</i>`
         : 'No weights logged in this period.';
     return { text, kb };
 }

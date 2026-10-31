@@ -1,7 +1,7 @@
 import { esc } from '../lib/format';
 import { Period } from '../lib/stats';
 import { scaleItem, stepFor } from '../lib/nutrition';
-import { localDate } from '../lib/time';
+import { localDate, MEAL_TYPES, MealType } from '../lib/time';
 import { dayKcal, mealsForDay, softDeleteMeals } from '../services/meals';
 import {
     getItem,
@@ -17,7 +17,7 @@ import { SettingKey, setAwaiting } from '../services/users';
 import { removeWeight } from '../services/weights';
 import { suggestMeal } from '../services/gemini';
 import { mealsListString } from './coach';
-import { logPending, nextMealType, refreshCard, renderDone } from './card';
+import { logPending, refreshCard, renderDone, renderMealPicker } from './card';
 import { promptSetting, renderSettings } from './settings';
 import { renderManageMeals, renderToday } from './today';
 import { renderManageWeights, renderTrend } from './trend';
@@ -25,7 +25,7 @@ import type { BotContext } from './types';
 import { cancelKb, safeEdit } from './util';
 import { pendingCallback, promptWeight, undoWeight } from './weight';
 
-const SESSION_ACTIONS = new Set(['t', 'a', 'c', 'x', 'r', 'm', 'e', 's', 'b', 'ty', 'n', 'l', 'L', 'u', 'd', 'k', 'um']);
+const SESSION_ACTIONS = new Set(['t', 'a', 'c', 'x', 'r', 'm', 'mt', 'e', 's', 'b', 'ty', 'n', 'l', 'L', 'u', 'd', 'k', 'um']);
 const SETTING_KEYS = new Set<string>(['goal', 'target', 'start', 'height', 'tz']);
 
 async function sessionAction(ctx: BotContext, a: string, p: string[], messageId: number): Promise<string | undefined> {
@@ -76,9 +76,14 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
             return refresh();
         }
         case 'm': {
-            const next = nextMealType(session.meal_type);
-            await updateSession(sid, { meal_type: next });
-            session.meal_type = next;
+            const { text, kb } = renderMealPicker(session);
+            await safeEdit(ctx.api, chatId, messageId, text, kb);
+            return;
+        }
+        case 'mt': {
+            if (!(MEAL_TYPES as string[]).includes(p[1])) return refresh();
+            session.meal_type = p[1] as MealType;
+            await updateSession(sid, { meal_type: session.meal_type });
             return refresh();
         }
         case 'e':

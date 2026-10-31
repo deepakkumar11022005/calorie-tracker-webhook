@@ -1,8 +1,16 @@
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export type MealType = 'breakfast' | 'lunch' | 'snack' | 'dinner';
-export const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'snack', 'dinner'];
+export type MealType = 'breakfast' | 'lunch' | 'snack' | 'dinner' | 'midnight_snack';
+export const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'snack', 'dinner', 'midnight_snack'];
+
+export const MEAL_LABEL: Record<MealType, string> = {
+    breakfast: 'Breakfast',
+    lunch: 'Lunch',
+    snack: 'Snack',
+    dinner: 'Dinner',
+    midnight_snack: 'Midnight snack',
+};
 
 export function isValidTimezone(tz: string): boolean {
     try {
@@ -24,6 +32,7 @@ export function localHour(tz: string, at: Date = new Date()): number {
 }
 
 export function mealTypeForHour(hour: number): MealType {
+    if (hour < 4 || hour >= 23) return 'midnight_snack';
     if (hour < 11) return 'breakfast';
     if (hour < 16) return 'lunch';
     if (hour < 19) return 'snack';

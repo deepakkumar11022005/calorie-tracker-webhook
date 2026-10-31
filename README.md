@@ -41,7 +41,7 @@ Nutrition is estimated by **Google Gemini**, data is stored in **Supabase (Postg
   - **edit the portion** (½×, −, +, 2×, or type an amount like `3`, `150 g`, `1/2 bowl`),
   - **remove** it (and restore removed items),
   - **add food** that was missed (by text or photo),
-  - change the **meal type** (breakfast / lunch / snack / dinner; guessed from the time of day).
+  - change the **meal type** (pick from breakfast / lunch / snack / dinner / midnight snack; guessed from the time of day).
 - **Log selected** or **Log all** saves the chosen items. Items you did not log stay on the card so you can log them later.
 - Each logged item has an **Undo** button. **Done** closes the card and shows a summary of the meal plus your progress for the day.
 
@@ -203,9 +203,9 @@ A caption containing words like *weight / inbody / scale* or *meal / food / lunc
 ```
 ☑ toggle item        → flips `selected`
 ✏️ edit item         → switches the card to the edit view (½× − + 2×, ⌨️ Type amount, ⬅ Back)
-🗑 remove            → hides the item (↩ Restore removed brings it back)
+❌ remove            → hides the item (↩ Restore removed brings it back)
 ➕ Add food          → asks for text or a photo, estimates it, appends it to the same card
-🍽 meal type         → cycles breakfast → lunch → snack → dinner
+🍽 meal type         → opens a picker: breakfast / lunch / snack / dinner / midnight snack
 ✅ Log selected/all  → validates, saves in ONE batch insert, marks items as logged
 ↩ Undo (per item)    → soft-deletes the saved meal, item returns to the card
 🏁 Done              → closes the session, edits the card into the final meal summary
@@ -402,7 +402,7 @@ Meal calorie and macro values are **estimates**. Check them, especially portion 
 - "Today", daily totals, meal-type guessing and trend windows all use the **user's local date**, computed with `Intl.DateTimeFormat`, not the server's clock.
 - `local_date` is saved with each meal and weight, so past days do not shift if the timezone is changed later.
 - Date arithmetic uses plain UTC calendar maths on `YYYY-MM-DD` strings, so there are no daylight-saving surprises.
-- Meal type is guessed from local time: before 11:00 breakfast, before 16:00 lunch, before 19:00 snack, otherwise dinner.
+- Meal type is guessed from local time: 23:00–03:59 midnight snack, before 11:00 breakfast, before 16:00 lunch, before 19:00 snack, otherwise dinner.
 
 ---
 

@@ -1,14 +1,12 @@
 import { InlineKeyboard } from 'grammy';
-import { cap, esc, fmtNum } from '../lib/format';
-import { diffDays, fmtDay, localDate, MEAL_TYPES, MealType } from '../lib/time';
+import { esc, fmtNum } from '../lib/format';
+import { diffDays, fmtDay, localDate, MEAL_LABEL, MEAL_TYPES } from '../lib/time';
 import { Meal, mealsForDay } from '../services/meals';
 import { latestEntry } from '../services/weights';
 import type { User } from '../services/users';
-import { progressLine } from './card';
+import { MEAL_EMOJI, progressLine } from './card';
 import { truncate } from './util';
 import { bodyLine, goalLine } from './weight';
-
-const MEAL_EMOJI: Record<MealType, string> = { breakfast: '🍳', lunch: '🍛', snack: '🍪', dinner: '🌙' };
 
 export async function renderToday(user: User): Promise<{ text: string; kb: InlineKeyboard }> {
     const date = localDate(user.tz);
@@ -26,7 +24,7 @@ export async function renderToday(user: User): Promise<{ text: string; kb: Inlin
             const group = meals.filter(m => m.meal_type === type);
             if (group.length === 0) continue;
             const sub = group.reduce((s, m) => s + m.kcal, 0);
-            lines.push('', `${MEAL_EMOJI[type]} <b>${cap(type)}</b> — ${sub} kcal`);
+            lines.push('', `${MEAL_EMOJI[type]} <b>${MEAL_LABEL[type]}</b> — ${sub} kcal`);
             for (const m of group) lines.push(`  • ${esc(m.dish)}${m.qty_label ? ` (${esc(m.qty_label)})` : ''} — ${m.kcal}`);
         }
     } else {
@@ -47,7 +45,7 @@ export async function renderToday(user: User): Promise<{ text: string; kb: Inlin
     }
 
     const kb = new InlineKeyboard()
-        .text('🗑 Manage meals', 'mm')
+        .text('❌ Manage meals', 'mm')
         .text('📈 Trend', 'tr:w:0')
         .row()
         .text('⚖️ Log weight', 'lw')
@@ -60,8 +58,8 @@ export async function renderToday(user: User): Promise<{ text: string; kb: Inlin
 export async function renderManageMeals(user: User): Promise<{ text: string; kb: InlineKeyboard }> {
     const meals: Meal[] = await mealsForDay(user.chat_id, localDate(user.tz));
     const kb = new InlineKeyboard();
-    for (const m of meals) kb.text(`🗑 ${truncate(m.dish, 24)} · ${m.kcal}`, `md:${m.id}`).row();
+    for (const m of meals) kb.text(`❌ ${truncate(m.dish, 24)} · ${m.kcal}`, `md:${m.id}`).row();
     kb.text('⬅ Back', 'tb');
-    const text = meals.length ? '🗑 <b>Tap a meal to delete it</b>' : 'No meals logged today.';
+    const text = meals.length ? '❌ <b>Tap a meal to delete it</b>' : 'No meals logged today.';
     return { text, kb };
 }

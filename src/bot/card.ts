@@ -1,7 +1,7 @@
 import { Api, InlineKeyboard } from 'grammy';
-import { bar, cap, esc, fmtNum } from '../lib/format';
+import { bar, esc, fmtNum } from '../lib/format';
 import { FoodItem, qtyLabel, sumItems } from '../lib/nutrition';
-import { localDate, localHour, MEAL_TYPES, MealType, mealTypeForHour } from '../lib/time';
+import { localDate, localHour, MEAL_LABEL, MEAL_TYPES, MealType, mealTypeForHour } from '../lib/time';
 import { dayKcal, insertMeals } from '../services/meals';
 import {
     addItems,
@@ -17,9 +17,16 @@ import type { User } from '../services/users';
 import type { BotContext } from './types';
 import { safeEdit, truncate } from './util';
 
-const MEAL_EMOJI: Record<MealType, string> = { breakfast: '🍳', lunch: '🍛', snack: '🍪', dinner: '🌙' };
+export const MEAL_EMOJI: Record<MealType, string> = { breakfast: '🍳', lunch: '🍛', snack: '🍪', dinner: '🌙', midnight_snack: '🌜' };
 
-export const nextMealType = (t: MealType): MealType => MEAL_TYPES[(MEAL_TYPES.indexOf(t) + 1) % MEAL_TYPES.length];
+export function renderMealPicker(session: Session): { text: string; kb: InlineKeyboard } {
+    const kb = new InlineKeyboard();
+    for (const t of MEAL_TYPES) {
+        kb.text(`${t === session.meal_type ? '✓ ' : ''}${MEAL_EMOJI[t]} ${MEAL_LABEL[t]}`, `mt:${session.id}:${t}`).row();
+    }
+    kb.text('⬅ Back', `b:${session.id}`);
+    return { text: '🍽 <b>Which meal is this?</b>', kb };
+}
 
 export const progressLine = (kcal: number, goal: number): string => {
     const pct = goal > 0 ? (kcal / goal) * 100 : 0;
@@ -42,7 +49,7 @@ export function renderCard(
     const sel = sumItems(pendingSelected);
 
     const lines: string[] = [
-        `${session.source === 'photo' ? '📸' : '💬'} <b>${visible.length} item${visible.length === 1 ? '' : 's'}</b> · ${MEAL_EMOJI[session.meal_type]} ${cap(session.meal_type)}`,
+        `${session.source === 'photo' ? '📸' : '💬'} <b>${visible.length} item${visible.length === 1 ? '' : 's'}</b> · ${MEAL_EMOJI[session.meal_type]} ${MEAL_LABEL[session.meal_type]}`,
         '',
     ];
     visible.forEach((it, n) => {
@@ -61,12 +68,12 @@ export function renderCard(
         } else {
             kb.text(`${it.selected ? '☑' : '☐'} ${truncate(it.dish, 20)} · ${it.kcal}`, `t:${sid}:${it.id}`)
                 .text('✏️', `e:${sid}:${it.id}`)
-                .text('🗑', `x:${sid}:${it.id}`)
+                .text('❌', `x:${sid}:${it.id}`)
                 .row();
         }
     }
     kb.text('Select all', `a:${sid}`).text('Clear', `c:${sid}`).row();
-    kb.text(`🍽 ${cap(session.meal_type)} ▾`, `m:${sid}`).text('➕ Add food', `n:${sid}`).row();
+    kb.text(`🍽 ${MEAL_LABEL[session.meal_type]} ▾`, `m:${sid}`).text('➕ Add food', `n:${sid}`).row();
     if (removed > 0) kb.text(`↩ Restore removed (${removed})`, `r:${sid}`).row();
     kb.text(`✅ Log selected (${sel.kcal})`, `l:${sid}`).text('Log all', `L:${sid}`).row();
     kb.text('🏁 Done', `d:${sid}`).text('✖ Cancel', `k:${sid}`);
@@ -103,7 +110,7 @@ export function renderDone(
 
     const sum = sumItems(logged);
     const lines = [
-        `✅ <b>${cap(session.meal_type)} logged</b>`,
+        `✅ <b>${MEAL_LABEL[session.meal_type]} logged</b>`,
         ...logged.map(i => `• ${esc(i.dish)} (${esc(qtyLabel(i.qty, i.unit))}) — ${i.kcal} kcal`),
         '',
         `This meal: <b>${sum.kcal} kcal</b> · ${macroLine(sum)}`,
