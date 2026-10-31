@@ -1,104 +1,194 @@
 # Telegram Calorie & Weight Tracker
 
-A personal Telegram bot that logs what you eat from a **photo or a text message**, tracks your **weight** (typed or read from an **InBody / body-scale photo**), and shows you **daily summaries and week / month / 3-month trends**.
+A personal Telegram bot that logs meals from a **photo or a text message**, tracks **weight** (typed, or read from an **InBody / body-scale photo**), and shows **daily summaries** and **week / month / 3-month trends**.
 
 Nutrition is estimated by **Google Gemini**, data is stored in **Supabase (Postgres)**, and the bot is built with **TypeScript, Express 5 and grammY**.
 
-> The project started as a WhatsApp bot. WhatsApp is blocked, so Telegram is now the only channel. The old WhatsApp code is kept for reference in [`legacy/whatsapp/`](legacy/whatsapp) and is not compiled or used.
+## Contents
 
----
-
-## Table of contents
-
-1. [What it does](#1-what-it-does)
-2. [Commands](#2-commands)
-3. [Tech stack](#3-tech-stack)
+1. [Features](#1-features)
+2. [Quick start](#2-quick-start)
+3. [Using the bot](#3-using-the-bot)
 4. [Architecture](#4-architecture)
-5. [How an update is processed](#5-how-an-update-is-processed)
-6. [Feature flows](#6-feature-flows)
-7. [Data model](#7-data-model)
-8. [State and button handling](#8-state-and-button-handling)
-9. [How the AI is used](#9-how-the-ai-is-used)
-10. [Time zones and "today"](#10-time-zones-and-today)
-11. [Error handling and reliability](#11-error-handling-and-reliability)
-12. [Security](#12-security)
-13. [Setup](#13-setup) · [Deployment (Railway / Render)](#deployment-railway-or-render)
-14. [Configuration reference](#14-configuration-reference)
-15. [Running, building and testing](#15-running-building-and-testing)
-16. [Project structure](#16-project-structure)
-17. [Limits and known limitations](#17-limits-and-known-limitations)
-18. [Troubleshooting](#18-troubleshooting)
+5. [Data model](#5-data-model)
+6. [AI usage](#6-ai-usage)
+7. [Time zones](#7-time-zones)
+8. [Reliability](#8-reliability)
+9. [Security](#9-security)
+10. [Deployment](#10-deployment)
+11. [Configuration](#11-configuration)
+12. [Development](#12-development)
+13. [Limitations](#13-limitations)
+14. [Troubleshooting](#14-troubleshooting)
 
 ---
 
-## 1. What it does
+## 1. Features
 
-### Meal logging
-- Send a **photo of food** or **type what you ate** ("ate 2 dosa and chutney").
-- Gemini identifies each item and estimates quantity, calories, protein, carbs and fat.
-- The bot replies with an **interactive card**. For every item you can:
-  - **select / deselect** it,
-  - **edit the portion** (½×, −, +, 2×, or type an amount like `3`, `150 g`, `1/2 bowl`),
-  - **remove** it (and restore removed items),
-  - **add food** that was missed (by text or photo),
-  - change the **meal type** (pick from breakfast / lunch / snack / dinner / midnight snack; guessed from the time of day).
-- **Log selected** or **Log all** saves the chosen items. Items you did not log stay on the card so you can log them later.
-- Each logged item has an **Undo** button. **Done** closes the card and shows a summary of the meal plus your progress for the day.
+| Area | What you get |
+|---|---|
+| **Meal logging** | Send a food photo or type what you ate. Gemini estimates items, quantity, calories and macros. You review them on an interactive card before anything is saved. |
+| **Card editing** | Select or deselect items, change portions, remove or restore items, add missed food, and choose the meal type (breakfast, lunch, snack, dinner, midnight snack). |
+| **Undo** | Every logged item can be undone, as can a whole meal. |
+| **Weight log** | `/weight 98.4` on any day, or an InBody photo that is read for weight, skeletal muscle and body-fat %. Photo readings go through a confirm card. |
+| **Daily summary** | `/today`: calories against your goal, macros, meals by type, latest weight, body composition and target progress. |
+| **Trends** | `/trend`: week, month and 3-month views with averages, days logged, weight changes and paging to earlier periods. |
+| **Coach** | Free-text questions are answered by Gemini using only numbers read from your own data. |
+| **Settings** | Daily calorie goal, start and target weight, height and timezone. |
 
-### Weight tracking
-- `/weight 98.4` logs a weight. You can weigh yourself **any day**; there is no fixed schedule.
-- Send a **photo of an InBody (or similar) screen** and the bot reads **weight, skeletal muscle mass and body-fat %**, shows them on a **confirm card** (you can correct any field), and saves them on tap.
-- Every weight is stored in a log. Progress toward your **target weight** is shown as plain arithmetic (start, current, remaining).
-
-### Summaries and trends
-- `/today` shows today's calories against your goal, macros, meals grouped by type, your latest weight, body composition and target progress.
-- `/trend` is one command with **Week / Month / 3 Months** buttons, showing average intake, days logged, weights, and changes. You can page back through earlier periods.
-
-### Conversational coach
-Free-text questions ("how am I doing?", "what should I eat tonight?") are answered by Gemini using **only numbers read from your own database**.
-
-### Design principle: no forecasting
-The bot **records and compares** data. It deliberately does **not** predict a goal date, estimate maintenance calories, or judge your pace. Every weight and trend number is either a stored value, simple arithmetic on stored values, or an actual-vs-actual comparison. (The calorie and macro figures for a *meal* are estimates from Gemini, which is inherent to photo-based logging.)
+**No forecasting.** The bot records and compares data. It does not predict a goal date, estimate maintenance calories or judge your pace. Weight and trend figures are stored values, simple arithmetic on them, or actual-versus-actual comparisons. Meal calories and macros are estimates, which is inherent to photo-based logging.
 
 ---
 
-## 2. Commands
+## 2. Quick start
 
-Only four slash commands exist. Everything else is an inline button.
+**Prerequisites:** Node.js 22+, a Telegram account, a [Supabase](https://supabase.com) project, and a [Google AI Studio](https://aistudio.google.com) API key.
+
+1. **Create the bot.** Talk to [@BotFather](https://t.me/BotFather), send `/newbot` and copy the bot token. Get your numeric chat ID (for example from @userinfobot). Only that chat will be answered.
+2. **Create the tables.** In the Supabase SQL editor, run the `tg_*` tables section of [`schema.sql`](schema.sql). It creates the tables, indexes and Row Level Security settings.
+3. **Configure.**
+   ```bash
+   cp .env.example .env
+   ```
+   Fill in the values (see [Configuration](#11-configuration)). `SUPABASE_KEY` must be the **service-role** key.
+4. **Run locally.** Set `USE_POLLING=true` in `.env` (no public URL needed), then:
+   ```bash
+   npm install
+   npm run dev
+   ```
+5. **Try it.** Message the bot `/start`, send a meal photo, type `ate 2 idli`, run `/weight 98.4`, then open `/today` and `/trend`.
+
+To run in production, see [Deployment](#10-deployment).
+
+---
+
+## 3. Using the bot
+
+### 3.1 Commands
+
+Only four slash commands exist. Everything else is an inline button. The bot registers the command menu itself at startup.
 
 | Command | Purpose |
 |---|---|
-| `/start` | Welcome message and the **settings hub** (daily calorie goal, start / target weight, height, timezone). |
+| `/start` | Welcome message and the settings hub. |
 | `/today` | Detailed summary of today. |
-| `/weight` | `/weight 98.4` logs a weight. With no number it asks for one. You can also send an InBody photo instead. |
-| `/trend` | Week / Month / 3 Months analysis (switch with buttons). |
+| `/weight` | `/weight 98.4` logs a weight. With no number it asks for one. You can send an InBody photo instead. |
+| `/trend` | Week / Month / 3 Months analysis, switched with buttons. |
 
-Other actions are buttons: **Undo**, **Manage meals**, **Manage weights**, **Suggest a meal**, **Settings**, **Cancel**.
-Sending any slash command cancels a pending prompt (for example "How much?").
+Sending any slash command cancels a pending prompt. Free text is treated as a meal ("ate…") or a question. A bare number counts as a weight only when the bot has just asked for one.
 
-Free text is treated as a meal ("ate…") or a question. A bare number is **only** treated as a weight when the bot has just asked for one.
+### 3.2 Logging a meal
 
----
+Send a food photo, or type something like `ate 2 dosa and chutney`. The bot replies with a card:
 
-## 3. Tech stack
+```
+📸 3 items · 🍛 Lunch
 
-| Area | Technology | Why |
+☑ 1. Dosa (2 piece) — 240 kcal
+☑ 2. Coconut chutney (3 tbsp) — 90 kcal
+☐ 3. Sambar (1 bowl) — 120 kcal
+
+Selected: 330 kcal · P 7g · C 38g · F 16g
+```
+
+**Per item**
+
+| Button | Action |
+|---|---|
+| `☑ / ☐ item` | Select or deselect the item. |
+| `✏️` | Edit the portion: `½×`, `−`, `+`, `2×`, or **Type amount** (`3`, `150 g`, `1/2 bowl`). |
+| `❌` | Remove the item. **↩ Restore removed** brings removed items back. |
+
+**Whole card**
+
+| Button | Action |
+|---|---|
+| Select all / Clear | Tick or untick every item not yet logged. |
+| 🍽 Meal ▾ | Open the meal-type picker (breakfast, lunch, snack, dinner, midnight snack). |
+| ➕ Add food | Add a missed item by text (`rasam 1 cup`) or photo. |
+| ✅ Log selected | Save the ticked items. |
+| Log all | Save every item not yet logged. |
+| 🏁 Done | Close the card and show the meal summary and your day total. |
+| ✖ Cancel | Close the card. Anything already logged stays saved. |
+
+Notes:
+- Logging does not close the card, so you can log a meal in rounds. **Done** does not log anything itself.
+- Logged items show **↩ Undo**. The final summary has **↩ Undo meal**.
+- The meal type is guessed from local time: 23:00–03:59 midnight snack, before 11:00 breakfast, before 16:00 lunch, before 19:00 snack, otherwise dinner. Change it any time with the picker.
+- A caption on the photo can force the type: words like *meal, food, lunch* mean food; *weight, inbody, scale* mean body scan.
+- "How many calories in a banana?" is treated as a question and is not logged.
+
+### 3.3 Logging weight
+
+- **Typed:** `/weight 98.4`. Valid range is 30–300 kg. If the value differs from your last entry by more than 5 kg, the bot asks "Did you mean…?" first.
+- **Photo:** send an InBody (or similar) photo. A confirm card shows weight, skeletal muscle and body fat %. You can correct any field with the ✏️ buttons, switch the date between today and yesterday, then **Save**. Unreadable values show as `—`.
+- Weigh in on **any day**. There is no schedule.
+- **One active entry per local day.** A photo entry replaces the whole day's entry. A typed weight updates the weight only and keeps that day's muscle and fat % from an earlier photo. The replaced row is kept (soft-deleted), so **Undo** can restore it.
+- The saved message shows the change against the previous entry, muscle, fat % and fat mass, BMI (if height is set) and progress to your target.
+- The photo itself is not stored. Only the extracted numbers are saved.
+
+### 3.4 `/today`
+
+Calories against your goal with a progress bar, macro totals, meals grouped by type with subtotals, your latest weight (with "last weighed N days ago" after 7 days or more), body composition and target progress.
+
+Buttons: **Manage meals** (delete a meal), **Trend**, **Log weight**, **Suggest** (a meal idea that fits your remaining calories), **Settings**.
+
+### 3.5 `/trend`
+
+One command, three views switched with buttons. Windows are rolling and end on the chosen date.
+
+| View | Window | Row granularity |
 |---|---|---|
-| Runtime | **Node.js 22** | Built-in `fetch`, built-in test runner. |
-| Language | **TypeScript 6** (strict) | Type safety across handlers and services. |
-| Bot framework | **[grammY](https://grammy.dev)** | TypeScript-first Telegram Bot API client with inline-keyboard helpers and middleware. |
-| HTTP server | **Express 5** | Receives Telegram webhooks and serves `/health`. |
-| AI | **[`@google/genai`](https://www.npmjs.com/package/@google/genai)**, default model `gemini-2.5-flash` | Vision + structured JSON output for meals and body-scan photos; short text replies for the coach. |
-| Database | **Supabase** (Postgres) via `@supabase/supabase-js` | Stores users, meals, weights and button state. |
-| Config | **dotenv** | Loads `.env`. |
-| Dev tooling | `ts-node`, `nodemon` | Run and reload TypeScript during development. |
-| Tests | Node's built-in `node:test` | Unit tests for the pure logic, no extra test framework. |
+| Week | last 7 days | one row per day |
+| Month | last 28 days | one row per 7-day block |
+| 3 Months | last 90 days | one row per 30-day block |
+
+Each row shows average kcal, days logged and the average weight of entries in that row (`—` if none). Below the table:
+
+- **Intake:** average kcal and macros per logged day, days logged, days over goal, and the previous period's average.
+- **Weight:** entries in the period (with muscle and fat %), the change from first to last and the days between, the change since the last entry before the period, and first → last muscle and body-fat %.
+
+`⬅ Earlier` and `Later ➡` page through periods. **Manage weights** deletes an entry.
+
+A day with no meals is excluded from averages. It is not counted as 0 kcal. The "days logged" count shows how complete the data is.
+
+### 3.6 Settings
+
+`/start` shows your current values and buttons for **daily calorie goal, target weight, start weight, height and timezone**. Each button asks for a value as a normal message, validates it, saves it and confirms.
+
+| Setting | Valid range |
+|---|---|
+| Daily calories | whole number, 800–10000 |
+| Target / start weight | 30–300 kg |
+| Height | 100–250 cm |
+| Timezone | IANA name, for example `Asia/Kolkata` |
+
+Defaults for a new user (`DEFAULTS` in `src/services/users.ts`): timezone `Asia/Kolkata`, goal 2000 kcal, height 173 cm, start weight 100 kg, target weight 80 kg.
+
+### 3.7 Questions
+
+Text that is a question ("how am I doing?", "what should I eat tonight?") is answered by Gemini using facts from your database only. It never invents totals.
 
 ---
 
 ## 4. Architecture
 
-The code is split into four layers. Lower layers never import from higher ones, and the pure logic has no I/O, which is what makes it unit-testable.
+### 4.1 Stack
+
+| Area | Technology |
+|---|---|
+| Runtime | Node.js 22 |
+| Language | TypeScript 6 (strict) |
+| Bot framework | [grammY](https://grammy.dev) |
+| HTTP server | Express 5 (webhook and `/health`) |
+| AI | [`@google/genai`](https://www.npmjs.com/package/@google/genai), default model `gemini-2.5-flash` |
+| Database | Supabase (Postgres) via `@supabase/supabase-js` |
+| Config | dotenv |
+| Dev and test | `ts-node`, `nodemon`, Node's built-in `node:test` |
+
+### 4.2 Layers
+
+Lower layers never import from higher ones. The pure logic has no I/O, which is what makes it unit-testable.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -114,231 +204,98 @@ The code is split into four layers. Lower layers never import from higher ones, 
 │   download, per-chat AI rate limit                           │
 ├──────────────────────────────────────────────────────────────┤
 │ Pure logic       src/lib/*                                   │
-│   time/timezone maths, nutrition scaling + validation,       │
-│   weight rules, trend aggregation (no I/O, fully tested)     │
+│   time and timezone maths, nutrition scaling and validation, │
+│   weight rules, trend aggregation (fully unit tested)        │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-```
-Telegram ──▶ Express  POST /telegram ──▶ grammY Bot ──▶ handlers ──▶ services ──▶ Supabase
- (users)        │                          │                │              └────▶ Gemini API
-                └─ secret-token check      └─ middleware    └─ render (HTML + inline keyboards)
-```
+### 4.3 Design decisions
 
-### Key design decisions
+- **State lives in the database, not in memory.** Cards, pending weight confirmations and "waiting for input" prompts are stored in Supabase, so a restart never breaks a button. Every card is re-rendered from database state on each tap.
+- **Acknowledge first, work after.** The webhook returns `200` immediately and processes in the background, because Gemini calls can outlast Telegram's wait and trigger retries.
+- **Short button payloads.** Telegram limits `callback_data` to 64 bytes, so buttons carry short IDs (for example `t:42:318`) and the data is looked up server-side.
+- **Deterministic numbers.** Totals, averages and changes are computed in code from stored rows. Gemini parses food, reads screens and phrases short replies. It never calculates your totals.
 
-- **All state lives in the database, not in memory.** Menu cards, pending weight confirmations and "waiting for input" prompts are stored in Supabase, so a restart does not break buttons. Every card is **re-rendered from database state** each time, so stale taps cannot show wrong data.
-- **Acknowledge first, work after.** The webhook returns `200` immediately and processes the update in the background. Gemini calls can take many seconds and Telegram would otherwise retry.
-- **Small buttons, server-side state.** Telegram limits `callback_data` to 64 bytes, so buttons carry short IDs (for example `t:42:318`) and the real data is looked up in the database.
-- **Deterministic numbers.** Totals, averages and changes are computed in code from stored rows. Gemini never calculates your totals; it only parses food, reads a screen, and phrases short replies.
-- **Pure core.** `src/lib` has no database or network access, so it is covered by unit tests.
-
----
-
-## 5. How an update is processed
-
-Every Telegram update passes through this middleware chain in `src/bot/bot.ts` before reaching a handler:
+### 4.4 How an update is processed
 
 ```
 Telegram update
       │
       ▼
-[Webhook only] Secret token header valid?  ── no ──▶ 403
+[Webhook] secret-token header valid?  ── no ──▶ 403
       │ yes
       ▼
-Reply 200 immediately, continue in background
+Reply 200 immediately, continue in the background
       │
       ▼
-1. Dedupe        Seen this update_id recently?            ── yes ──▶ drop
+Wait for `ready`  (bot finished starting; matters on a cold start)
       │
       ▼
-2. Allow-list    Private chat AND chat id in allow-list?  ── no  ──▶ ignore silently
+1. Dedupe       seen this update_id recently?              ── yes ──▶ drop
+2. Allow-list   private chat AND id in the allow-list?     ── no  ──▶ ignore
+3. Chat queue   wait for this chat's previous update (one at a time per chat)
+4. Load user    get or create the user row; a slash command clears any pending prompt
       │
-      ▼
-3. Chat queue    Wait for this chat's previous update to finish
-      │          (one update at a time per chat, so fast taps cannot race)
-      ▼
-4. Load user     Get or create the user row (defaults applied on first contact);
-      │          a slash command clears any pending prompt
       ▼
 Router
-  /start /today /weight /trend      → commands
-  photo or image document           → photo handler
-  text                              → text handler (pending prompt first, else AI intent)
-  callback_query (button tap)       → callback router
+  /start /today /weight /trend   → command handlers
+  photo or image document        → photo handler
+  text                           → text handler (pending prompt first, else AI intent)
+  callback_query (button tap)    → callback router
 ```
 
-Unhandled errors are caught by `bot.catch`, logged, and the user gets a short "something went wrong" message. Button taps are **always answered**, so the button never keeps spinning.
+Unhandled errors are caught by `bot.catch`, logged, and the user sees a short "something went wrong" message. Button taps are always answered, so a button never keeps spinning.
 
----
-
-## 6. Feature flows
-
-### 6.1 Photo → logged meal
+### 4.5 Startup sequence
 
 ```
-User sends a photo
-      │
-      ▼
-"🔍 Analyzing…" placeholder message
-      │
-      ▼
-Download the largest photo size from Telegram (max 10 MB)
-      │
-      ▼
-ONE Gemini vision call classifies the image and extracts data:
-  image_type = food | body_scan | unclear
-  food       → list of items (dish, qty, unit, kcal, protein, carbs, fat)
-  body_scan  → weight, skeletal muscle kg, body-fat %, height   (null if not legible)
-      │
-      ├─ food ───────▶ validate items ─▶ create a log session ─▶ card replaces the placeholder
-      ├─ body_scan ──▶ weight confirm flow (6.3)
-      └─ unclear ────▶ "Send it again with the caption 'meal' or 'weight'"
+HTTP server      listens first, so the host sees the port open (GET /health, POST /telegram)
+checkDatabase()  all tg_* tables reachable? exits with a clear message if not
+bot.init()       validates the bot token
+setMyCommands()  registers the 4-command menu
+ready            updates that arrived during startup are now processed
+setWebhook()     registers <public URL>/telegram with your secret token
 ```
 
-A caption containing words like *weight / inbody / scale* or *meal / food / lunch…* forces the classification, which also helps with hard-to-read photos.
+On redeploy the host sends `SIGTERM`. The app stops accepting requests and exits cleanly. In polling mode the webhook is deleted and the bot fetches updates itself.
 
-**On the card**, each tap is handled like this (all state is read from and written to the database, then the card is edited in place):
+### 4.6 Flows
 
-```
-☑ toggle item        → flips `selected`
-✏️ edit item         → switches the card to the edit view (½× − + 2×, ⌨️ Type amount, ⬅ Back)
-❌ remove            → hides the item (↩ Restore removed brings it back)
-➕ Add food          → asks for text or a photo, estimates it, appends it to the same card
-🍽 meal type         → opens a picker: breakfast / lunch / snack / dinner / midnight snack
-✅ Log selected/all  → validates, saves in ONE batch insert, marks items as logged
-↩ Undo (per item)    → soft-deletes the saved meal, item returns to the card
-🏁 Done              → closes the session, edits the card into the final meal summary
-✖ Cancel             → closes the session; anything already logged stays saved
-```
-
-**Editing a portion:**
-- `+` / `−` change the quantity by a step that depends on the unit (1 for pieces, 25 for grams/ml, 0.5 for bowls/cups) and rescale calories and macros **linearly**.
-- `½×` and `2×` halve or double.
-- **Type amount** accepts `3` or `150 g` (scaled locally, no AI) or free phrasing like `1/2 bowl` (re-estimated by Gemini).
-
-**Saving is all-or-nothing.** The selected items are inserted in a single statement, so either every row is saved or none is. A unique index on the source item stops a double tap from logging the same item twice.
-
-### 6.2 Text → logged meal or answer
+**Photo.** The bot posts a "🔍 Analyzing…" placeholder, downloads the largest photo size (max 10 MB) and makes one Gemini vision call that classifies the image and extracts data:
 
 ```
-Text message (not a command)
-      │
-      ├─ A prompt is pending? (add food / type amount / weight / setting / correction)
-      │     → handled as the answer to that prompt
-      │
-      └─ Otherwise ONE Gemini call classifies the message:
-            log_food → estimate items → same card as the photo flow
-            question → build a facts-only context from the database → short Gemini reply
-            other    → short help message
+image_type = food       → items (dish, qty, unit, kcal, protein, carbs, fat) → meal card
+image_type = body_scan  → weight, skeletal muscle kg, body-fat %, height     → confirm card
+image_type = unclear    → "Send it again with the caption 'meal' or 'weight'"
 ```
 
-"How many calories in a banana?" is classified as a question and is **not** logged. Only a statement of eating (or an explicit "log …") becomes a meal card.
-
-### 6.3 Weight logging
+**Text.** If a prompt is pending (add food, type amount, weight, setting, correction), the text answers it. Otherwise one Gemini call classifies it:
 
 ```
-/weight 98.4                                  InBody / scale photo
-      │                                              │
-      │                                  values extracted (weight, muscle, fat %)
-      │                                              │
-      │                                  validated; unreadable values shown as "—"
-      │                                              │
-      │                                  CONFIRM CARD  [✅ Save] [✏️ Weight] [✏️ Muscle]
-      │                                                [✏️ Fat %] [📅 Use yesterday] [✖ Cancel]
-      │                                              │
-      ▼                                              ▼
-Weight valid (30–300 kg)?                       Save tapped
-Differs from last entry by > 5 kg?
-   yes → "Did you mean …?" [Yes] [Re-enter]
-      │                                              │
-      └──────────────────────┬───────────────────────┘
-                             ▼
-                One active entry per local day:
-                  a photo entry replaces the day's whole entry;
-                  a typed weight updates the weight only and keeps that day's
-                  muscle / fat % from an earlier photo.
-                  The replaced row is kept (soft-deleted) so Undo can restore it.
-                             │
-                             ▼
-              "✅ Weight logged" with change vs the previous entry,
-              muscle, fat % (and fat mass), BMI (if height is set), target progress
-              [↩ Undo] [📈 Trend]
+log_food → estimate items → same meal card
+question → facts-only context from the database → short Gemini reply
+other    → short help message
 ```
 
-Notes:
-- The **photo itself is not stored**. Only the extracted numbers (and the raw extraction JSON for debugging) are saved.
-- Fat mass (`weight × fat %`) and BMI (`weight ÷ height²`) are plain arithmetic.
-- Photo readings always go through a confirm card, because phone shots of dim screens can be misread.
+**Portion editing.** `+` and `−` step by unit (1 for pieces, 25 for g/ml, 0.5 for bowls and cups) and rescale calories and macros linearly. `½×` and `2×` halve and double. A typed `3` or `150 g` is scaled locally with no AI. Free phrasing such as `1/2 bowl` is re-estimated by Gemini.
 
-### 6.4 `/today`
+**Saving is all-or-nothing.** Selected items go in one batch insert, so every row is saved or none is. A unique index on the source item stops a double tap from logging the same item twice.
 
-Built entirely from the database: total calories vs goal with a progress bar, macro totals, meals grouped by type with subtotals, your latest weight (with "last weighed N days ago" after 7+ days), body composition, and target progress. Buttons: **Manage meals** (delete a meal), **Trend**, **Log weight**, **Suggest** (a meal idea that fits your remaining calories), **Settings**.
+### 4.7 State and button handling
 
-### 6.5 `/trend`
-
-One command, three views, switched with buttons. Windows are **rolling** and end on the chosen date:
-
-| View | Window | Row granularity |
-|---|---|---|
-| Week | last 7 days | one row per day |
-| Month | last 28 days | one row per 7-day block |
-| 3 Months | last 90 days | one row per 30-day block |
-
-For each row: **average kcal** (over days that have meals), **days logged**, and the **weight average** of entries in that row (`—` if none; a weight is never carried forward into rows without one).
-
-Below the table:
-- **Intake:** average kcal and macros per logged day, days logged, days over goal, and the previous period's average for comparison.
-- **Weight:** each entry in the period (with muscle / fat % when present), the change from first to last entry and the number of days between, the change since the last entry before the period, and first → last muscle and body-fat %.
-
-`⬅ Earlier` / `Later ➡` page through periods. **Manage weights** lets you delete an entry.
-
-> **A day with no meals is excluded from averages, not counted as 0 kcal.** The "days logged" count tells you how complete the data is.
-
-### 6.6 Settings
-
-`/start` shows current values and buttons for **daily calorie goal, target weight, start weight, height and timezone**. Each button asks for the value as a normal message, validates it, saves it, and confirms.
-
----
-
-## 7. Data model
-
-All tables are defined in [`schema.sql`](schema.sql) (the Telegram section at the bottom). Table names are prefixed `tg_`; the old WhatsApp tables in the same file are no longer used. Row Level Security is enabled on every table; the backend uses the Supabase **service-role key**, which bypasses RLS.
-
-| Table | Purpose | Key columns |
-|---|---|---|
-| `tg_users` | One row per Telegram chat | `chat_id` (PK), `tz`, `daily_goal_kcal`, `height_cm`, `start_weight_kg`, `target_weight_kg`, `awaiting` (JSON: what the next message means) |
-| `tg_log_sessions` | One interactive meal card | `id`, `chat_id`, `message_id`, `meal_type`, `source` (photo/text), `status` (open/closed), `expires_at` (24 h) |
-| `tg_session_items` | Items on a card | `session_id`, `dish`, `qty`, `unit`, `kcal`, macros, `selected`, `status` (pending/logged/removed), `meal_id` |
-| `tg_meals` | Logged meals | `dish`, `qty_label`, `kcal`, macros, `meal_type`, `local_date`, `session_item_id`, `deleted_at` |
-| `tg_weight_logs` | Weight history | `weight_kg`, `skeletal_muscle_kg`, `body_fat_pct`, `source`, `local_date`, `raw`, `replaces_id`, `deleted_at` |
-| `tg_pending_weights` | Unconfirmed weight readings | `weight_kg`, muscle, fat %, `local_date`, `message_id` |
-
-Notable details:
-- **Soft deletes** (`deleted_at`) make Undo possible and keep history auditable.
-- `tg_meals(session_item_id)` is **unique among non-deleted rows**, which makes logging idempotent.
-- `local_date` is stored on meals and weights (computed in the user's timezone at write time), so daily and weekly grouping stays correct.
-- Indexes on `(chat_id, local_date)` keep daily and range queries fast.
-
----
-
-## 8. State and button handling
-
-### "Awaiting" prompts
-When the bot asks you for something typed, it stores it in `tg_users.awaiting`:
+When the bot asks for something typed, it stores the expectation in `tg_users.awaiting`:
 
 | `awaiting.type` | Meaning of your next message |
 |---|---|
 | `weight` | A weight in kg |
-| `weight_fix` | A corrected field (weight / muscle / fat %) for a pending photo reading |
+| `weight_fix` | A corrected weight, muscle or fat % for a pending photo reading |
 | `setting` | A value for the chosen setting |
 | `add_item` | Food to add to a specific card |
 | `edit_item` | A new amount for a specific item |
 
-Any slash command, or the **Cancel** button, clears it.
+A slash command or **Cancel** clears it.
 
-### Callback data reference
-Button payloads are short IDs. `sid` is a session id, `iid` an item id.
+**Callback payloads** (`sid` = session id, `iid` = item id):
 
 | Payload | Action |
 |---|---|
@@ -348,332 +305,303 @@ Button payloads are short IDs. `sid` is a session id, `iid` an item id.
 | `ty:sid:iid` | Ask for a typed amount |
 | `x:sid:iid` / `r:sid` | Remove item / restore removed items |
 | `a:sid` / `c:sid` | Select all / clear selection |
-| `m:sid` | Cycle meal type |
+| `m:sid` / `mt:sid:type` | Open meal-type picker / choose a type |
 | `n:sid` | Add food |
 | `l:sid` / `L:sid` | Log selected / log all |
 | `u:sid:iid` | Undo a logged item |
 | `d:sid` / `k:sid` | Done / cancel |
-| `um:sid` | Undo the whole logged meal (from the final summary) |
+| `um:sid` | Undo the whole logged meal |
 | `wp:s\|w\|m\|f\|y\|x\|r:id` | Pending weight: save / edit weight / edit muscle / edit fat / switch date / cancel / re-enter |
 | `wu:id` | Undo a saved weight |
 | `tr:period:offset` | Trend view (`w`, `m`, `q`) and page |
 | `mw:period:offset` / `wd:id:period:offset` | Manage weights / delete one |
-| `td` / `tb` | Send today's summary as a new message / back to today in place |
+| `td` / `tb` | Today as a new message / back to today in place |
 | `mm` / `md:id` | Manage meals / delete a meal |
 | `sg` | Suggest a meal |
 | `st` / `set:key` | Settings menu / edit one setting |
 | `cx` | Cancel a pending prompt |
 | `z` | No-op (label-only button) |
 
-### Stale and repeated taps
-- Cards expire after **24 hours**; tapping an expired card shows a notice instead of acting.
-- A callback is accepted only if the session belongs to the tapping chat.
-- Redraws are skipped when nothing changed, so Telegram's "message is not modified" error is ignored safely.
+Cards expire after 24 hours; tapping an expired card shows a notice. A callback is accepted only if the session belongs to the tapping chat. Redraws that change nothing are skipped, so Telegram's "message is not modified" error is ignored safely.
 
 ---
 
-## 9. How the AI is used
+## 5. Data model
 
-Gemini is used in five places, all through `src/services/gemini.ts`:
+Defined in [`schema.sql`](schema.sql). Tables are prefixed `tg_`. Row Level Security is on for every table. The backend uses the Supabase **service-role** key, which bypasses RLS.
+
+| Table | Purpose | Key columns |
+|---|---|---|
+| `tg_users` | One row per chat | `chat_id` (PK), `tz`, `daily_goal_kcal`, `height_cm`, `start_weight_kg`, `target_weight_kg`, `awaiting` (JSON) |
+| `tg_log_sessions` | One interactive meal card | `id`, `chat_id`, `message_id`, `meal_type`, `source` (photo/text), `status` (open/closed), `expires_at` (24 h) |
+| `tg_session_items` | Items on a card | `session_id`, `dish`, `qty`, `unit`, `kcal`, macros, `selected`, `status` (pending/logged/removed), `meal_id` |
+| `tg_meals` | Logged meals | `dish`, `qty_label`, `kcal`, macros, `meal_type`, `local_date`, `session_item_id`, `deleted_at` |
+| `tg_weight_logs` | Weight history | `weight_kg`, `skeletal_muscle_kg`, `body_fat_pct`, `source`, `local_date`, `raw`, `replaces_id`, `deleted_at` |
+| `tg_pending_weights` | Unconfirmed photo readings | `weight_kg`, muscle, fat %, `local_date`, `message_id` |
+
+- **Soft deletes** (`deleted_at`) make Undo possible and keep history.
+- `tg_meals(session_item_id)` is unique among non-deleted rows, so logging is idempotent.
+- `local_date` is stored on meals and weights, computed in the user's timezone at write time.
+- Indexes on `(chat_id, local_date)` keep daily and range queries fast.
+- `meal_type` is plain text (`breakfast`, `lunch`, `snack`, `dinner`, `midnight_snack`).
+
+---
+
+## 6. AI usage
+
+All Gemini calls live in `src/services/gemini.ts`.
 
 | Purpose | Input | Output |
 |---|---|---|
-| Classify + analyse a photo | image (+ caption hint) | structured JSON: food items **or** body-scan values |
-| Classify a text message | text | structured JSON: intent + food items |
-| Re-estimate one item for a typed amount | item + amount text | structured JSON for that item |
-| Answer a question | question + facts from the database | short plain-text reply |
-| Suggest a meal | remaining kcal + today's meals | short plain-text reply |
+| Classify and analyse a photo | image (+ caption hint) | structured JSON: food items or body-scan values |
+| Classify a text message | text | structured JSON: intent and food items |
+| Re-estimate one item | item and amount text | structured JSON for that item |
+| Answer a question | question and database facts | short text reply |
+| Suggest a meal | remaining kcal and today's meals | short text reply |
 
-**Controls around the model:**
-- **Structured output** (`responseMimeType: application/json` + `responseSchema`) replaces fragile text parsing.
-- **Validation after the model** (`src/lib/nutrition.ts`, `src/lib/weight.ts`): names are trimmed, calories must be a number between 0 and 5000 and are rounded to integers, macros are clamped to 0–1000, at most 20 items per response, unusable items are dropped. Body-scan values are range-checked (weight 30–300 kg, muscle 5 kg up to below body weight, fat 2–70 %).
-- **No model arithmetic on your data.** The coach prompt contains only database facts and is told never to invent totals.
-- **Reading, not guessing.** The body-scan prompt asks for values exactly as displayed and `null` when not legible; it never infers or calculates.
-- **Timeout and retry.** Each call has a 45-second timeout and retries once on transient errors (503, 429, overloaded).
-- **Cost control.** Each chat is limited to **40 AI calls per hour** (in-memory sliding window).
+**Controls**
 
-Meal calorie and macro values are **estimates**. Check them, especially portion sizes.
-
----
-
-## 10. Time zones and "today"
-
-- Each user has an IANA timezone (default `Asia/Kolkata`, changeable in settings).
-- "Today", daily totals, meal-type guessing and trend windows all use the **user's local date**, computed with `Intl.DateTimeFormat`, not the server's clock.
-- `local_date` is saved with each meal and weight, so past days do not shift if the timezone is changed later.
-- Date arithmetic uses plain UTC calendar maths on `YYYY-MM-DD` strings, so there are no daylight-saving surprises.
-- Meal type is guessed from local time: 23:00–03:59 midnight snack, before 11:00 breakfast, before 16:00 lunch, before 19:00 snack, otherwise dinner.
+- **Structured output** (`responseMimeType: application/json` with a `responseSchema`) replaces fragile text parsing.
+- **Validation after the model** (`src/lib/nutrition.ts`, `src/lib/weight.ts`): names trimmed, calories a number from 0 to 5000 rounded to an integer, macros clamped to 0–1000, at most 20 items per response, unusable items dropped. Body-scan values are range-checked (weight 30–300 kg, muscle from 5 kg up to below body weight, fat 2–70 %).
+- **Reading, not guessing.** The body-scan prompt asks for values exactly as displayed and `null` when not legible.
+- **Facts only.** The coach prompt contains database facts and is told never to invent totals.
+- **Timeout and retry.** 45-second timeout per call, one retry on transient errors (503, 429, overloaded).
+- **Cost control.** 40 AI calls per hour per chat (in-memory sliding window).
 
 ---
 
-## 11. Error handling and reliability
+## 7. Time zones
+
+- Each user has an IANA timezone (default `Asia/Kolkata`).
+- "Today", daily totals, meal-type guessing and trend windows use the **user's local date**, computed with `Intl.DateTimeFormat` rather than the server clock.
+- `local_date` is saved with each meal and weight, so past days do not shift if the timezone changes later.
+- Date arithmetic is plain UTC calendar maths on `YYYY-MM-DD` strings, so daylight saving never interferes.
+
+---
+
+## 8. Reliability
 
 | Situation | Behaviour |
 |---|---|
-| Telegram retries a webhook | `update_id` dedupe drops repeats; the webhook always returns `200` quickly. |
-| Rapid taps / messages | A per-chat queue processes one update at a time. |
-| Double tap on **Log** | Items already marked logged are skipped, and the unique index blocks duplicate rows. |
-| Database error while logging | Nothing is saved (single batch insert); the card stays as it was and a notice is shown. |
-| Gemini returns bad or empty data | Output is validated; unusable items are dropped; the user gets a friendly retry message. |
-| Gemini overloaded / slow | One retry after a short wait, then a clear error message. |
-| Photo can't be classified or read | The bot explains what to do (resend with a caption, or type `/weight`). |
+| Telegram retries a webhook | `update_id` dedupe drops repeats, and the webhook answers `200` quickly. |
+| Rapid taps or messages | A per-chat queue processes one update at a time. |
+| Double tap on **Log** | Items already logged are skipped, and the unique index blocks duplicate rows. |
+| Database error while logging | Nothing is saved (single batch insert). The card stays as it was and a notice is shown. |
+| Gemini returns bad or empty data | Output is validated, unusable items are dropped, and the user gets a retry message. |
+| Gemini overloaded or slow | One retry after a short wait, then a clear error message. |
+| Photo cannot be classified or read | The bot says what to do (resend with a caption, or type `/weight`). |
 | Button on an expired or missing card | The card is replaced with an "expired" notice. |
-| Any unexpected exception | Logged on the server; the user sees a short generic message; the button spinner is always cleared. |
+| Update arrives during startup | It is acknowledged and held until the bot is ready. Nothing is dropped. |
+| Startup failure (bad token, missing tables) | `Failed to start: …` is logged and the process exits, so the host marks the deploy failed. |
+| Any unexpected exception | Logged on the server. The user sees a short generic message and the button spinner is cleared. |
 | Same-day weight entry | The old row is soft-deleted and linked (`replaces_id`), so Undo restores it. |
-| Restart | No in-flight state is lost; cards and prompts are in the database. |
+| Restart | No in-flight state is lost, because cards and prompts are in the database. |
 
 ---
 
-## 12. Security
+## 9. Security
 
-### What is in place
-- **Webhook authentication.** Telegram is told to send a secret in `X-Telegram-Bot-Api-Secret-Token`. Requests without the right value get `403`. The comparison is **constant-time** (`crypto.timingSafeEqual` with a length check).
-- **Single-user access control.** Only **private chats** whose ID is in `TELEGRAM_ALLOWED_CHAT_ID` get any response. All other updates are ignored silently (and logged), so strangers cannot use the bot, spend your Gemini quota or read your data.
-- **Authorization on every action.** Sessions, pending weights, weight entries and meals are looked up or modified together with the caller's `chat_id`, and card items are only reached through a session that has passed that check. One chat therefore cannot touch another's records through crafted button payloads.
-- **Secrets in the environment.** Tokens and keys live in `.env`, which is git-ignored (`.env`, `.env.*`, with `.env.example` allowed). The app refuses to start if a required variable is missing.
-- **Database access.** Supabase **Row Level Security is enabled** on all tables, so the public anon key cannot read them. The server uses the **service-role key** (kept server-side only).
-- **Input validation.** Weights, calories, macros, goal, height, timezone and button payloads are validated and clamped. Callback payloads are parsed defensively and unknown actions are ignored.
-- **Output escaping.** Any text that comes from the model or the user (dish names and so on) is HTML-escaped before it is sent in Telegram HTML messages.
-- **Prompt-injection resistance.** Model output never executes anything. Meal logging goes through structured JSON that is validated and bounded, and the user still has to tap **Log** on the card. Coach replies are plain text, and a user message cannot change your stored numbers.
-- **Abuse limits.** AI calls are rate-limited per chat; JSON request bodies are capped at 1 MB; downloaded images are capped at 10 MB; items per response are capped at 20.
-- **Data minimisation.** Photos are processed in memory and **not stored**. Only extracted values are saved.
-- **Safe failure.** Errors shown to the user are generic; details stay in server logs.
+**In place**
 
-### What you should know (limits of the protection)
-- **Health data goes to Gemini.** Food photos, body-scan photos and the facts used for coach answers are sent to Google's API for processing. Review Google's data-use terms for your API plan if this matters to you.
-- **Data at rest** is protected by Supabase's own controls (access to your project and keys). The app does not add application-level encryption.
+- **Webhook authentication.** Telegram sends a secret in `X-Telegram-Bot-Api-Secret-Token`. A wrong value gets `403`. The comparison is constant-time (`crypto.timingSafeEqual` with a length check).
+- **Single-user access.** Only private chats whose ID is in `TELEGRAM_ALLOWED_CHAT_ID` get any response. Everything else is ignored silently and logged.
+- **Authorization on every action.** Sessions, pending weights, weight entries and meals are always looked up with the caller's `chat_id`, and card items are reached only through a session that passed that check. Crafted button payloads cannot touch another chat's data.
+- **Secrets in the environment.** Keys live in `.env` (git-ignored; `.env.example` is allowed). The app refuses to start if a required variable is missing.
+- **Database.** Row Level Security is on, so the public anon key cannot read the tables. The service-role key stays server-side.
+- **Input validation.** Weights, calories, macros, goal, height, timezone and button payloads are validated and clamped. Unknown callback actions are ignored.
+- **Output escaping.** Model- and user-provided text is HTML-escaped before it is sent.
+- **Prompt-injection resistance.** Model output never executes anything. Meal logging goes through validated, bounded JSON, and you still have to tap **Log**. Coach replies are plain text and cannot change stored numbers.
+- **Abuse limits.** AI calls are rate-limited per chat, JSON bodies are capped at 1 MB, downloaded images at 10 MB, and items per response at 20.
+- **Data minimisation.** Photos are processed in memory and not stored.
+
+**Limits to be aware of**
+
+- **Health data goes to Gemini.** Food photos, body-scan photos and coach facts are sent to Google's API. Review Google's data-use terms for your plan.
+- **Data at rest** relies on Supabase's own controls. The app adds no application-level encryption.
 - **The service-role key is powerful.** Keep it out of the repo, logs and client code, and rotate it if it leaks.
-- **Single-instance assumptions.** The update dedupe set, per-chat queue and AI rate limiter are in memory. Running several instances would need shared storage (for example Redis) for those three pieces. The database-backed parts (cards, prompts, logging idempotency) are already safe across instances.
-- **Webhook secret and bot token.** If either leaks, regenerate it (`/revoke` in BotFather for the token; change `TELEGRAM_WEBHOOK_SECRET` and restart).
-- **No audit trail beyond soft deletes** and server logs.
+- **Single-instance assumption.** The dedupe set, per-chat queue and AI rate limiter are in memory. Several instances would need shared storage (for example Redis) for those three. The database-backed parts are already safe across instances.
+- **If a secret leaks:** revoke the bot token with `/revoke` in BotFather, or change `TELEGRAM_WEBHOOK_SECRET` and redeploy.
+- **No audit trail** beyond soft deletes and server logs.
 
 ---
 
-## 13. Setup
+## 10. Deployment
 
-### Prerequisites
-- Node.js 22 or newer
-- A Telegram account
-- A [Supabase](https://supabase.com) project
-- A [Google AI Studio](https://aistudio.google.com) API key for Gemini
+The repo ships a multi-stage `Dockerfile` (compiles TypeScript, then runs a slim image as a non-root user) and a `render.yaml` blueprint. Render and Railway both provide the HTTPS that Telegram webhooks require.
 
-### 1. Create the bot
-1. In Telegram, talk to **[@BotFather](https://t.me/BotFather)** → `/newbot` and copy the **bot token**.
-2. Find **your chat ID** (for example by messaging **@userinfobot**). This is the only chat the bot will respond to.
+**Run exactly one instance**, because dedupe, the chat queue and the AI rate limit are in memory.
 
-### 2. Create the database tables
-In the Supabase **SQL editor**, run the **"Telegram bot schema"** section at the bottom of [`schema.sql`](schema.sql). It creates the `tg_*` tables, indexes and RLS settings, and leaves the old WhatsApp tables untouched.
+### 10.1 Before you deploy
 
-### 3. Configure the environment
-```bash
-cp .env.example .env
-```
-Fill in the values (see [Configuration reference](#14-configuration-reference)). Use the Supabase **service-role** key for `SUPABASE_KEY`.
-
-### 4. Install and run
-```bash
-npm install
-npm run dev
-```
-
-For local development without a public URL, set `USE_POLLING=true` in `.env`. The bot then fetches updates itself.
-
-For production, set `PUBLIC_URL` to your public HTTPS address and a long random `TELEGRAM_WEBHOOK_SECRET`. On start the app registers `<PUBLIC_URL>/telegram` as the webhook. During development you can expose your machine with a tunnel such as `cloudflared` or `ngrok`.
-
-### 5. Try it
-Message your bot `/start`, then send a meal photo, type `ate 2 idli`, run `/weight 98.4`, and open `/today` and `/trend`.
-
----
-
-## Deployment (Railway or Render)
-
-The repo ships a `Dockerfile` (multi-stage: compile TypeScript, then a slim production image running as a non-root user) and a `render.yaml` blueprint. Both platforms give you HTTPS automatically, which Telegram's webhook requires.
-
-**Run exactly one instance.** The update dedupe, per-chat queue and AI rate limit are in memory (see [Security](#12-security)), so a second instance would break them. A free instance that sleeps is fine for a personal bot (see [Render free tier](#render-free-tier)), but the first message after a quiet period is slow. Check each platform's current pricing if you want an always-on plan.
-
-### Before you deploy
-1. **Database:** run the Telegram section of [`schema.sql`](schema.sql) in the Supabase SQL editor. The app checks all six tables at startup and exits with a clear message if one is missing.
-2. **Secrets ready:** bot token, your chat ID, Gemini key, Supabase URL and **service-role** key.
-3. **Webhook secret:** generate one that only uses allowed characters (`A-Z a-z 0-9 _ -`):
+1. Run the `tg_*` tables section of [`schema.sql`](schema.sql) in the Supabase SQL editor. The app checks all six tables at startup.
+2. Have ready: bot token, your chat ID, Gemini key, Supabase URL and service-role key.
+3. Generate a webhook secret using only `A-Z a-z 0-9 _ -`:
    ```bash
    openssl rand -hex 32
    ```
-4. **Code on GitHub:** commit and push to the repository you will connect (`.env` is git-ignored and is never pushed or built into the image).
+4. Push the code to the GitHub repository you will connect. `.env` is git-ignored and never built into the image.
 
-### Railway
-1. New Project → **Deploy from GitHub repo** → pick this repo. Railway detects the `Dockerfile`.
-2. **Variables:** add `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`.
-3. **Settings → Networking → Generate Domain.** The app reads `RAILWAY_PUBLIC_DOMAIN` automatically, so `PUBLIC_URL` is not needed. (Redeploy after generating the domain so it is picked up.)
-4. Keep **1 replica**. Optionally set the health check path to `/health`.
+### 10.2 Render (free plan)
 
-### Render
-1. **New → Blueprint** and select this repo (it reads `render.yaml`, which uses the **free** plan), or create a **Web Service** with runtime **Docker** and the Free instance type.
-2. Enter the secret values when prompted: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY` (service-role).
-3. `RENDER_EXTERNAL_URL` is picked up automatically, so `PUBLIC_URL` is not needed. Health check path: `/health`.
-4. Do not add `USE_POLLING`. On Render, polling is outbound traffic only, so the service would still go to sleep and never wake for new messages.
+1. **New → Blueprint**, select this repo (it reads `render.yaml`, which uses the free plan). Or create a **Web Service** with runtime **Docker** and the Free instance type.
+2. Enter the secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`.
+3. `PUBLIC_URL` is not needed, because `RENDER_EXTERNAL_URL` is picked up automatically. Health check path: `/health`.
+4. Do not set `USE_POLLING` on Render. Polling is outbound traffic only, so the service would still sleep and never wake for new messages.
 
-### Render free tier
-Figures below come from [Render's free-instance docs](https://render.com/docs/free); check them again before relying on them.
+Free instance limits (from [Render's docs](https://render.com/docs/free); re-check before relying on them):
 
-| Limit | Free instance | What it means for this bot |
+| Limit | Free instance | Effect on this bot |
 |---|---|---|
-| Instance hours | 750 per month, and sleeping time does not count | More than enough for one small service |
-| Sleep | After 15 minutes with no inbound traffic | The first message after a quiet period waits for a wake-up |
-| Wake-up | About one minute | That message can be slow; later ones are fast |
-| Filesystem | Ephemeral | Fine, nothing is stored locally (all data is in Supabase) |
-| Restarts | Render may restart the service at any time | The in-memory duplicate check resets; a rare duplicate is possible |
-| Scale | One instance only | Matches what the bot needs |
-| Bandwidth / builds | Monthly allowance, amount not stated | A personal bot uses very little; if it runs out with no payment method on file, services can be suspended |
+| Instance hours | 750 per month; sleeping time does not count | Plenty for one small service |
+| Sleep | After 15 minutes without inbound traffic | The first message after a quiet period waits for a wake-up |
+| Wake-up | About one minute | That reply is slow; later ones are fast |
+| Filesystem | Ephemeral | Fine, because all data is in Supabase |
+| Restarts | Render may restart at any time | The in-memory dedupe resets, so a rare duplicate is possible |
+| Scale | One instance | Matches what the bot needs |
+| Bandwidth and builds | Monthly allowance, amount not stated | A personal bot uses very little |
 
-What happens to a message that arrives while the service sleeps: Telegram posts it to your URL, Render wakes the service, and the bot holds the update until it has finished starting, then processes it. How long Telegram waits for the reply before retrying is not something I have verified, so a very slow wake-up could mean the message arrives late.
+A message that arrives while the service sleeps is posted by Telegram to your URL, Render wakes the service, and the bot holds the update until startup finishes, then processes it. A very slow wake-up can make the reply late.
 
-**Optional: stay awake.** An external monitor (for example UptimeRobot) that requests `https://<your-service>/health` every 14 minutes keeps the instance from sleeping. Always-on is about 744 hours a month, under the 750-hour allowance. This is a workaround, not a guarantee, and Render may still restart the service.
+**Stay awake (optional).** An external monitor such as UptimeRobot that requests `https://<your-service>/health` every 14 minutes prevents sleep. It is a workaround, not a guarantee. For a guaranteed always-on instance, change `plan: free` to `plan: starter` in `render.yaml` (see [render.com/pricing](https://render.com/pricing)).
 
-**Paid option:** change `plan: free` to `plan: starter` in `render.yaml` for an always-on instance (check [render.com/pricing](https://render.com/pricing) for the current price).
+### 10.3 Railway
 
-### What happens on start
-```
-checkDatabase()  → all tg_* tables reachable? (exit with a clear message if not)
-bot.init()       → validates the bot token, registers the command menu
-HTTP server      → serves GET /health and POST /telegram (secret-checked)
-setWebhook()     → registers <public URL>/telegram with your secret token
-```
-On redeploy the platform sends `SIGTERM`; the app stops accepting new requests and exits cleanly.
+1. **New Project → Deploy from GitHub repo**. Railway detects the `Dockerfile`.
+2. Add the same six variables.
+3. **Settings → Networking → Generate Domain**, then redeploy so it is picked up. `RAILWAY_PUBLIC_DOMAIN` is read automatically.
+4. Keep one replica. Optionally set the health check path to `/health`.
 
-### Verify it works
-1. Open the service logs. You should see `Bot @<name> ready`, `Server is running on port …` and `Webhook set to https://…/telegram`.
-2. Open `https://<your-domain>/health`. It should return `{"status":"ok"}`.
-3. Optionally ask Telegram what it sees (replace `<TOKEN>`; do not paste the result anywhere public):
+### 10.4 Verify
+
+1. In the service logs you should see, in order: `Server is running on port …`, `Bot @<name> ready`, `Webhook set to https://…/telegram`. If the last two never appear, look for a `Failed to start:` line.
+2. Open `https://<your-domain>/health`. It returns `{"status":"ok"}`.
+3. Optionally ask Telegram what it sees (replace `<TOKEN>`, and do not paste the output anywhere public):
    ```bash
    curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
    ```
-   `url` should be your domain, `pending_update_count` should be near 0, and `last_error_message` should be empty.
+   `url` should be your domain, `pending_update_count` near 0, and `last_error_message` empty.
 4. Message the bot `/start`, then `/weight 100`, send a meal photo, and open `/today` and `/trend`.
 
-### Updating and rollback
-Push to the connected branch and the platform redeploys (`autoDeploy` is on in `render.yaml`). To roll back, redeploy a previous deployment from the platform dashboard. Database changes are not rolled back automatically.
+### 10.5 Updating and rollback
 
-### Common deployment problems
-| Symptom | Fix |
-|---|---|
-| Deploy crashes immediately | Read the log: a missing variable or the database check names exactly what to fix. |
-| `/health` works but the bot is silent | No webhook registered: the log says "No public URL found". Generate the Railway domain (then redeploy) or set `PUBLIC_URL`. |
-| Telegram reports `403` in `last_error_message` | `TELEGRAM_WEBHOOK_SECRET` changed after the webhook was registered. Redeploy so it is re-registered. |
-| First message after a quiet period is slow | The free instance was asleep and is waking (about a minute). Use an uptime monitor on `/health` or the paid plan to avoid it. |
-| Messages arrive twice | The service has more than one instance, or restarted mid-update. Keep exactly one instance. |
-| Bot ignores you | `TELEGRAM_ALLOWED_CHAT_ID` is not your numeric chat ID. The log shows "Ignoring update from chat …". |
+Push to the connected branch. The platform redeploys (`autoDeploy` is on in `render.yaml`). To roll back, redeploy an earlier deployment from the dashboard. Database changes are not rolled back automatically.
 
 ---
 
-## 14. Configuration reference
+## 11. Configuration
 
 | Variable | Required | Description |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | yes | Token from BotFather. |
 | `TELEGRAM_ALLOWED_CHAT_ID` | yes | Your numeric chat ID. Comma-separate to allow several. All other chats are ignored. |
-| `TELEGRAM_WEBHOOK_SECRET` | webhook mode | Random string (`A-Z a-z 0-9 _ -`). Not needed with `USE_POLLING=true`. |
+| `TELEGRAM_WEBHOOK_SECRET` | webhook mode | Random string using `A-Z a-z 0-9 _ -`. Not needed with `USE_POLLING=true`. |
 | `GEMINI_API_KEY` | yes | Google AI Studio key. |
 | `GEMINI_MODEL` | no | Defaults to `gemini-2.5-flash`. |
 | `SUPABASE_URL` | yes | Project URL. |
-| `SUPABASE_KEY` | yes | **Service-role** key (server-side only). |
-| `PUBLIC_URL` | webhook mode | Public HTTPS base URL, no trailing slash. Auto-detected from `RENDER_EXTERNAL_URL` or `RAILWAY_PUBLIC_DOMAIN` when hosted there. |
-| `USE_POLLING` | no | `true` for long polling instead of a webhook. |
+| `SUPABASE_KEY` | yes | Service-role key (server-side only). |
+| `PUBLIC_URL` | webhook mode | Public HTTPS base URL with no trailing slash. Detected automatically from `RENDER_EXTERNAL_URL` or `RAILWAY_PUBLIC_DOMAIN` when hosted there. |
+| `USE_POLLING` | no | `true` to use long polling instead of a webhook. |
 | `PORT` | no | HTTP port, default `3000`. |
-
-Defaults applied to a new user (in `src/services/users.ts`): timezone `Asia/Kolkata`, daily goal 2000 kcal, height 173 cm, start weight 100 kg, target weight 80 kg. All can be changed in `/start` settings; edit the `DEFAULTS` constant to change them for new users.
 
 ---
 
-## 15. Running, building and testing
+## 12. Development
+
+### 12.1 Scripts
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Run with `nodemon` + `ts-node` (reloads on changes). |
+| `npm run dev` | Run with `nodemon` and `ts-node` (reloads on change). |
 | `npm run build` | Compile TypeScript to `dist/`. |
 | `npm start` | Run the compiled app (`node dist/index.js`). |
 | `npm test` | Run the unit tests. |
 
 `GET /health` returns `{"status":"ok"}` for uptime checks.
 
-### Tests
-Unit tests (`test/*.test.ts`, Node's built-in runner) cover the pure logic:
-- **time:** timezone-correct local dates, date arithmetic across months/years, formatting, meal-type guessing
-- **nutrition:** validation of model output, linear scaling, step sizes, amount parsing
-- **weight:** input parsing, range checks, goal progress for losing / gaining / maintaining, arithmetic helpers
-- **stats:** trend buckets, "unlogged days are not zero", previous-period comparison, weight changes with gaps, body-composition changes
+### 12.2 Tests
 
-The database and Telegram/Gemini integrations are not covered by automated tests; verify them manually after setup.
+Unit tests in `test/*.test.ts` use Node's built-in runner and cover the pure logic:
 
----
+- **time:** timezone-correct local dates, date arithmetic across months and years, formatting, meal-type guessing (including midnight snack).
+- **nutrition:** validation of model output, linear scaling, step sizes, amount parsing.
+- **weight:** input parsing, range checks, goal progress for losing, gaining and maintaining, arithmetic helpers.
+- **stats:** trend buckets, unlogged days not counted as zero, previous-period comparison, weight changes with gaps, body-composition changes.
 
-## 16. Project structure
+The database, Telegram and Gemini integrations have no automated tests. Verify them manually after setup.
+
+### 12.3 Project structure
 
 ```
 .
-├── schema.sql                  Database schema (Telegram section = the one to run)
-├── .env.example                Environment template
-├── legacy/whatsapp/            Old WhatsApp implementation (reference only, not compiled)
+├── Dockerfile, .dockerignore     Multi-stage production image
+├── render.yaml                   Render blueprint (free plan, Docker)
+├── schema.sql                    Database schema
+├── .env.example                  Environment template
 ├── src/
-│   ├── index.ts                Entry point: starts polling or the webhook server
-│   ├── app.ts                  Express app: /health and POST /telegram (secret check)
-│   ├── config.ts               Validated environment configuration
+│   ├── index.ts                  Entry point: listen, init bot, then webhook or polling
+│   ├── app.ts                    Express app: /health and POST /telegram (secret check)
+│   ├── config.ts                 Validated environment configuration
 │   ├── bot/
-│   │   ├── bot.ts              Bot creation + middleware chain + routing
-│   │   ├── commands.ts         /start, /today, /trend
-│   │   ├── weight.ts           /weight, InBody confirm flow, undo
-│   │   ├── photo.ts            Photo handling and classification routing
-│   │   ├── text.ts             Free text and pending-prompt handling
-│   │   ├── callbacks.ts        All inline-button actions
-│   │   ├── card.ts             Meal card rendering, creating sessions, logging
-│   │   ├── today.ts            /today and manage-meals views
-│   │   ├── trend.ts            /trend rendering and manage-weights view
-│   │   ├── settings.ts         Settings menu and validation
-│   │   ├── coach.ts            Facts handed to Gemini for questions
-│   │   ├── util.ts             Safe message edit, cancel keyboard
-│   │   └── types.ts            Bot context type
+│   │   ├── bot.ts                Bot creation, middleware chain, routing, command list
+│   │   ├── commands.ts           /start, /today, /trend
+│   │   ├── weight.ts             /weight, InBody confirm flow, undo
+│   │   ├── photo.ts              Photo handling and classification routing
+│   │   ├── text.ts               Free text and pending-prompt handling
+│   │   ├── callbacks.ts          All inline-button actions
+│   │   ├── card.ts               Meal card and meal-type picker, sessions, logging
+│   │   ├── today.ts              /today and manage-meals views
+│   │   ├── trend.ts              /trend and manage-weights views
+│   │   ├── settings.ts           Settings menu and validation
+│   │   ├── coach.ts              Facts handed to Gemini for questions
+│   │   ├── util.ts               Safe message edit, cancel keyboard
+│   │   └── types.ts              Bot context type
 │   ├── services/
-│   │   ├── supabase.ts         Client + pagination helper
-│   │   ├── users.ts            Users and "awaiting" state
-│   │   ├── sessions.ts         Meal cards and their items
-│   │   ├── meals.ts            Logged meals
-│   │   ├── weights.ts          Weight log and pending readings
-│   │   ├── gemini.ts           All Gemini calls (schemas, retry, timeout)
-│   │   └── telegramFiles.ts    Image download + per-chat AI rate limit
-│   └── lib/                    Pure logic (no I/O)
-│       ├── time.ts             Timezone and date maths
-│       ├── nutrition.ts        Validation, scaling, amount parsing
-│       ├── weight.ts           Weight rules and goal progress
-│       ├── stats.ts            Trend aggregation
-│       └── format.ts           Escaping and number/bar formatting
-└── test/                       Unit tests
+│   │   ├── supabase.ts           Client, startup table check, pagination helper
+│   │   ├── users.ts              Users and "awaiting" state
+│   │   ├── sessions.ts           Meal cards and their items
+│   │   ├── meals.ts              Logged meals
+│   │   ├── weights.ts            Weight log and pending readings
+│   │   ├── gemini.ts             All Gemini calls (schemas, retry, timeout)
+│   │   └── telegramFiles.ts      Image download and per-chat AI rate limit
+│   └── lib/                      Pure logic (no I/O)
+│       ├── time.ts               Timezone and date maths, meal types
+│       ├── nutrition.ts          Validation, scaling, amount parsing
+│       ├── weight.ts             Weight rules and goal progress
+│       ├── stats.ts              Trend aggregation
+│       └── format.ts             Escaping and number/bar formatting
+└── test/                         Unit tests
 ```
 
 ---
 
-## 17. Limits and known limitations
+## 13. Limitations
 
-- **Estimates are estimates.** Calories and macros for meals come from an AI model looking at a photo or a sentence. Portion size is the biggest source of error; use the edit buttons.
-- **Single user by design.** Access is an allow-list. Supporting many users would mean opening the allow-list and adding per-user quotas.
-- **Single instance.** Update dedupe, the per-chat queue and the AI rate limit are in memory (see [Security](#12-security)).
+- **Estimates are estimates.** Meal calories and macros come from an AI model reading a photo or a sentence. Portion size is the biggest source of error, so use the edit buttons.
+- **Single user by design.** Access is an allow-list. Supporting many users would mean opening it up and adding per-user quotas.
+- **Single instance.** Dedupe, the chat queue and the AI rate limit are in memory.
 - **Albums.** Each photo in an album is processed separately and creates its own card.
-- **No scheduled messages yet.** There is no automatic end-of-day summary or weigh-in reminder.
-- **Rolling windows.** Week / Month / 3 Months are the last 7 / 28 / 90 days, not calendar weeks and months.
-- **No forecasting by design** (no goal date, maintenance calories or pace advice).
-- **Language.** Prompts and replies are in English.
+- **No scheduled messages.** There is no automatic end-of-day summary or weigh-in reminder.
+- **Rolling windows.** Week, Month and 3 Months are the last 7, 28 and 90 days, not calendar periods.
+- **No forecasting** by design: no goal date, maintenance calories or pace advice.
+- **English only** for prompts and replies.
 - **Not medical advice.** This is a personal tracking tool. Talk to a professional about diet and weight decisions.
 
 ---
 
-## 18. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | Likely cause and fix |
 |---|---|
-| App exits with "Missing required environment variable" | Fill in the named variable in `.env`. |
-| Bot never replies | Your chat ID is not in `TELEGRAM_ALLOWED_CHAT_ID`, or (webhook mode) `PUBLIC_URL` is not set or reachable. Check the server log for "Ignoring update from chat …". |
-| Webhook returns 403 | `TELEGRAM_WEBHOOK_SECRET` differs from the one registered with Telegram. Restart so it is re-registered. |
-| Want to test locally | Set `USE_POLLING=true` (no public URL needed). |
-| Errors mentioning missing tables | Run the Telegram section of `schema.sql` in the Supabase SQL editor. |
-| Everything fails on save | `SUPABASE_KEY` must be the **service-role** key, not the anon key. |
-| "I couldn't analyse that photo" | Gemini was overloaded or the image was unreadable; retry, or send a sharper straight-on photo. |
-| InBody values read wrongly | Correct them with the ✏️ buttons on the confirm card before saving, or type `/weight 74.4`. |
+| Exits with "Missing required environment variable" | Set the named variable. |
+| Errors about missing tables | Run the `tg_*` section of `schema.sql` in the Supabase SQL editor. |
+| Everything fails on save | `SUPABASE_KEY` must be the service-role key, not the anon key. |
+| `/health` works but the bot is silent | No webhook was registered. The log says "No public URL found". Set `PUBLIC_URL`, or generate the Railway domain and redeploy. |
+| Bot never replies | Your chat ID is not in `TELEGRAM_ALLOWED_CHAT_ID` (the log shows "Ignoring update from chat …"), or the webhook URL is wrong. Check `getWebhookInfo`. |
+| Telegram reports `403` in `last_error_message` | `TELEGRAM_WEBHOOK_SECRET` changed after the webhook was registered. Redeploy so it is registered again. |
+| First reply after a quiet period is slow | The free instance was asleep and is waking (about a minute). Use an uptime monitor on `/health` or the paid plan. |
+| Messages arrive twice | More than one instance is running, or the service restarted mid-update. Keep exactly one instance. |
+| Command menu missing | It is registered at startup. If `Bot @… ready` never appeared in the logs, fix the startup error first. |
+| "I couldn't analyse that photo" | Gemini was overloaded or the image was unreadable. Retry with a sharper, straight-on photo. |
+| InBody values read wrongly | Correct them with the ✏️ buttons on the confirm card, or type `/weight 74.4`. |
 | Menu says "expired" | Cards last 24 hours. Send the photo or message again. |
+| Want to test locally | Set `USE_POLLING=true`. No public URL is needed. |
