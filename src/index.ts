@@ -4,17 +4,31 @@ import { config } from './config';
 import { checkDatabase } from './services/supabase';
 
 async function main(): Promise<void> {
-    await checkDatabase();
-
     const bot = createBot();
-    await bot.init();
-    await bot.api.setMyCommands(BOT_COMMANDS);
-    console.log(`Bot @${bot.botInfo.username} ready`);
 
-    // The HTTP server always runs: it serves /health for the hosting platform
-    // and, in webhook mode, receives Telegram's updates on POST /telegram.
-    const app = createApp(bot);
+    let markReady!: () => void;
+    let markFailed!: (err: unknown) => void;
+    const ready = new Promise<void>((resolve, reject) => {
+        markReady = resolve;
+        markFailed = reject;
+    });
+    ready.catch(() => {}); // reported below; avoids an unhandled-rejection warning
+
+    // Listen first: hosts such as Catalyst AppSail stop an instance that is not
+    // listening within 10 seconds. Updates received meanwhile wait for `ready`.
+    const app = createApp(bot, ready);
     const server = app.listen(config.port, () => console.log(`Server is running on port ${config.port}`));
+
+    try {
+        await checkDatabase();
+        await bot.init();
+        await bot.api.setMyCommands(BOT_COMMANDS);
+        markReady();
+        console.log(`Bot @${bot.botInfo.username} ready`);
+    } catch (err) {
+        markFailed(err);
+        throw err;
+    }
 
     if (config.usePolling) {
         await bot.api.deleteWebhook();
@@ -33,7 +47,7 @@ async function main(): Promise<void> {
         console.warn('No public URL found: set PUBLIC_URL, or USE_POLLING=true. The bot will not receive messages yet.');
     }
 
-    // Platforms send SIGTERM on redeploy; finish in-flight requests, then exit.
+    // Platforms send SIGTERM on redeploy or scale-down; finish in-flight requests, then exit.
     const shutdown = (signal: string) => {
         console.log(`${signal} received, shutting down`);
         if (config.usePolling) void bot.stop();

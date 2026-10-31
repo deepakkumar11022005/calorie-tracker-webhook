@@ -22,7 +22,7 @@ Nutrition is estimated by **Google Gemini**, data is stored in **Supabase (Postg
 10. [Time zones and "today"](#10-time-zones-and-today)
 11. [Error handling and reliability](#11-error-handling-and-reliability)
 12. [Security](#12-security)
-13. [Setup](#13-setup) · [Deployment (Railway / Render)](#deployment-railway-or-render)
+13. [Setup](#13-setup) · [Deployment on Zoho Catalyst AppSail (free tier)](#deployment-on-zoho-catalyst-appsail-free-tier) · [Deployment (Railway / Render)](#deployment-railway-or-render)
 14. [Configuration reference](#14-configuration-reference)
 15. [Running, building and testing](#15-running-building-and-testing)
 16. [Project structure](#16-project-structure)
@@ -482,6 +482,62 @@ For production, set `PUBLIC_URL` to your public HTTPS address and a long random 
 
 ### 5. Try it
 Message your bot `/start`, then send a meal photo, type `ate 2 idli`, run `/weight 98.4`, and open `/today` and `/trend`.
+
+---
+
+## Deployment on Zoho Catalyst AppSail (free tier)
+
+[Catalyst AppSail](https://docs.catalyst.zoho.com/en/serverless/help/appsail/appsail-configurations) runs this app as a normal Node.js server and gives it an HTTPS URL, so the Telegram webhook works unchanged. The server reads the port from `X_ZOHO_CATALYST_LISTEN_PORT` and starts listening immediately (AppSail stops an instance that is not listening within 10 seconds). Updates that arrive while the bot is still starting up wait for it instead of being dropped, which matters because a cold start is usually triggered by the first Telegram message.
+
+### Staying inside the free tier
+Check Zoho's [pricing page](https://catalyst.zoho.com/pricing.html) for current numbers; at the time of writing the AppSail free allowance is **15 GB-hours per month**, then $0.08 per GB-hour, with a **$5 per project monthly minimum** once any free limit is exceeded. The free tier is account-wide and is only available on the pay-as-you-go model.
+
+How to keep usage low:
+- **Set memory to 256 MB** (the minimum). 15 GB-hours is then about 60 instance-hours a month. At 512 MB it is only about 30.
+- **Let it scale down.** Idle production instances are scaled down after about 5 minutes without requests, and billing is per instance uptime. A personal bot used a few times a day keeps one instance up for a few minutes per session, which should fit. A bot running 24/7 would not (about 180 GB-hours a month at 256 MB).
+- **Do not keep it awake.** Do not point an uptime monitor or a frequent health check at it, because every request resets the idle timer.
+- **Keep one instance.** Nothing here needs more, and the free tier is shared across the whole account.
+- **Watch usage** in the Catalyst console during the first weeks, and confirm in the console that scaled-down time is not billed.
+
+This is an estimate from the documentation, not a guarantee. Cold starts mean the first message after a quiet period is a little slower.
+
+### Steps
+1. **Database and secrets:** do [Setup](#13-setup) steps 1 to 3 first (bot token, Supabase tables, `.env` for local testing).
+2. **Build the bundle** (compiled code plus production dependencies only, no secrets):
+   ```bash
+   npm run package:appsail
+   ```
+   This creates the git-ignored `appsail-build/` folder.
+3. **Install and log in to the Catalyst CLI**, then link a project:
+   ```bash
+   npm i -g zcatalyst-cli
+   catalyst login
+   catalyst init
+   ```
+   Pick your organisation and project when asked.
+4. **Deploy** from the project root (the folder containing `catalyst.json`). The build path must be an absolute path:
+   ```bash
+   catalyst deploy appsail --name calorie-bot --build-path "$(pwd)/appsail-build" --stack node22 --command "node dist/index.js" -ni
+   ```
+   If the CLI stalls or asks questions, use the Catalyst console instead (AppSail → create a Node.js 22 service → upload the bundle, start command `node dist/index.js`).
+5. **Configure the service in the Catalyst console** (AppSail → your service → Configuration):
+   - Memory: **256 MB**.
+   - Authentication: make sure **Catalyst authentication is off**. If it is on, Catalyst's login layer intercepts Telegram's requests and the bot never receives them.
+   - Environment variables: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY` (service-role). Enter them in the console, not in an `app-config.json` that could be committed.
+6. **Set `PUBLIC_URL`.** Copy the service's URL from the console (it looks like `https://<service>-<id>.catalystappsail.com`; use exactly what the console shows for your data centre) and add it as the `PUBLIC_URL` variable, then restart or redeploy. On start the app registers `<PUBLIC_URL>/telegram` with Telegram.
+7. **Verify:** open `<PUBLIC_URL>/health` (expect `{"status":"ok"}`), check the logs for `Webhook set to …`, then message the bot `/start`.
+
+### AppSail problems
+| Symptom | Fix |
+|---|---|
+| Instance is killed right after start | It did not listen in time or used the wrong port. Use the bundle from `npm run package:appsail` and keep the start command `node dist/index.js`. |
+| Bot silent, no requests in the logs | Catalyst authentication is on, or `PUBLIC_URL` is missing or wrong. |
+| Log says "No public URL found" | Add `PUBLIC_URL` and restart. |
+| "Execution failed. Please check the startup command or port." | The build path was relative. Use an absolute path. |
+| A message right after a quiet period is slow, or the first one is missed | Cold start. The app holds updates until it is ready, so it should still arrive; check the logs if it does not. |
+| Telegram `getWebhookInfo` shows `403` | `TELEGRAM_WEBHOOK_SECRET` differs from the one the app registered. Fix the variable and restart. |
+
+> **Only one host should run the bot at a time.** Every host registers its own URL as the Telegram webhook on start. Stop the old service (Railway, Render, etc.) before using AppSail.
 
 ---
 

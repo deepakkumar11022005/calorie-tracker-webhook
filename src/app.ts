@@ -11,7 +11,13 @@ function safeEqual(a: string | undefined, b: string): boolean {
     return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
-export function createApp(bot: Bot<BotContext>) {
+/**
+ * `ready` resolves once the bot is initialised. The server starts listening before
+ * that (AppSail kills an instance that is not listening within 10 seconds), and a
+ * cold start is often triggered by the very first Telegram update, so updates wait
+ * for `ready` instead of being dropped.
+ */
+export function createApp(bot: Bot<BotContext>, ready: Promise<void>) {
     const app = express();
     app.use(express.json({ limit: '1mb' }));
 
@@ -26,7 +32,7 @@ export function createApp(bot: Bot<BotContext>) {
         }
         // Acknowledge first; Gemini calls can take longer than Telegram will wait.
         res.sendStatus(200);
-        bot.handleUpdate(req.body).catch(err => console.error('Update failed:', err));
+        ready.then(() => bot.handleUpdate(req.body)).catch(err => console.error('Update failed:', err));
     });
 
     return app;
