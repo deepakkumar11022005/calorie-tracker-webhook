@@ -29,8 +29,7 @@ if (allowedChatIds.length === 0) {
 }
 
 export const config = {
-    // Catalyst AppSail injects X_ZOHO_CATALYST_LISTEN_PORT; other hosts use PORT.
-    port: Number(process.env.X_ZOHO_CATALYST_LISTEN_PORT) || Number(process.env.PORT) || 3000,
+    port: Number(process.env.PORT) || 3000,
     telegramToken: required('TELEGRAM_BOT_TOKEN'),
     // The webhook secret is only needed when Telegram pushes updates to us.
     webhookSecret: usePolling ? (process.env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? '') : required('TELEGRAM_WEBHOOK_SECRET'),

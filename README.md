@@ -22,7 +22,7 @@ Nutrition is estimated by **Google Gemini**, data is stored in **Supabase (Postg
 10. [Time zones and "today"](#10-time-zones-and-today)
 11. [Error handling and reliability](#11-error-handling-and-reliability)
 12. [Security](#12-security)
-13. [Setup](#13-setup) · [Deployment on Zoho Catalyst AppSail (free tier)](#deployment-on-zoho-catalyst-appsail-free-tier) · [Deployment (Railway / Render)](#deployment-railway-or-render)
+13. [Setup](#13-setup) · [Deployment (Railway / Render)](#deployment-railway-or-render)
 14. [Configuration reference](#14-configuration-reference)
 15. [Running, building and testing](#15-running-building-and-testing)
 16. [Project structure](#16-project-structure)
@@ -485,67 +485,11 @@ Message your bot `/start`, then send a meal photo, type `ate 2 idli`, run `/weig
 
 ---
 
-## Deployment on Zoho Catalyst AppSail (free tier)
-
-[Catalyst AppSail](https://docs.catalyst.zoho.com/en/serverless/help/appsail/appsail-configurations) runs this app as a normal Node.js server and gives it an HTTPS URL, so the Telegram webhook works unchanged. The server reads the port from `X_ZOHO_CATALYST_LISTEN_PORT` and starts listening immediately (AppSail stops an instance that is not listening within 10 seconds). Updates that arrive while the bot is still starting up wait for it instead of being dropped, which matters because a cold start is usually triggered by the first Telegram message.
-
-### Staying inside the free tier
-Check Zoho's [pricing page](https://catalyst.zoho.com/pricing.html) for current numbers; at the time of writing the AppSail free allowance is **15 GB-hours per month**, then $0.08 per GB-hour, with a **$5 per project monthly minimum** once any free limit is exceeded. The free tier is account-wide and is only available on the pay-as-you-go model.
-
-How to keep usage low:
-- **Set memory to 256 MB** (the minimum). 15 GB-hours is then about 60 instance-hours a month. At 512 MB it is only about 30.
-- **Let it scale down.** Idle production instances are scaled down after about 5 minutes without requests, and billing is per instance uptime. A personal bot used a few times a day keeps one instance up for a few minutes per session, which should fit. A bot running 24/7 would not (about 180 GB-hours a month at 256 MB).
-- **Do not keep it awake.** Do not point an uptime monitor or a frequent health check at it, because every request resets the idle timer.
-- **Keep one instance.** Nothing here needs more, and the free tier is shared across the whole account.
-- **Watch usage** in the Catalyst console during the first weeks, and confirm in the console that scaled-down time is not billed.
-
-This is an estimate from the documentation, not a guarantee. Cold starts mean the first message after a quiet period is a little slower.
-
-### Steps
-1. **Database and secrets:** do [Setup](#13-setup) steps 1 to 3 first (bot token, Supabase tables, `.env` for local testing).
-2. **Build the bundle** (compiled code plus production dependencies only, no secrets):
-   ```bash
-   npm run package:appsail
-   ```
-   This creates the git-ignored `appsail-build/` folder.
-3. **Install and log in to the Catalyst CLI**, then link a project:
-   ```bash
-   npm i -g zcatalyst-cli
-   catalyst login
-   catalyst init
-   ```
-   Pick your organisation and project when asked.
-4. **Deploy** from the project root (the folder containing `catalyst.json`). The build path must be an absolute path:
-   ```bash
-   catalyst deploy appsail --name calorie-bot --build-path "$(pwd)/appsail-build" --stack node22 --command "node dist/index.js" -ni
-   ```
-   If the CLI stalls or asks questions, use the Catalyst console instead (AppSail → create a Node.js 22 service → upload the bundle, start command `node dist/index.js`).
-5. **Configure the service in the Catalyst console** (AppSail → your service → Configuration):
-   - Memory: **256 MB**.
-   - Authentication: make sure **Catalyst authentication is off**. If it is on, Catalyst's login layer intercepts Telegram's requests and the bot never receives them.
-   - Environment variables: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY` (service-role). Enter them in the console, not in an `app-config.json` that could be committed.
-6. **Set `PUBLIC_URL`.** Copy the service's URL from the console (it looks like `https://<service>-<id>.catalystappsail.com`; use exactly what the console shows for your data centre) and add it as the `PUBLIC_URL` variable, then restart or redeploy. On start the app registers `<PUBLIC_URL>/telegram` with Telegram.
-7. **Verify:** open `<PUBLIC_URL>/health` (expect `{"status":"ok"}`), check the logs for `Webhook set to …`, then message the bot `/start`.
-
-### AppSail problems
-| Symptom | Fix |
-|---|---|
-| Instance is killed right after start | It did not listen in time or used the wrong port. Use the bundle from `npm run package:appsail` and keep the start command `node dist/index.js`. |
-| Bot silent, no requests in the logs | Catalyst authentication is on, or `PUBLIC_URL` is missing or wrong. |
-| Log says "No public URL found" | Add `PUBLIC_URL` and restart. |
-| "Execution failed. Please check the startup command or port." | The build path was relative. Use an absolute path. |
-| A message right after a quiet period is slow, or the first one is missed | Cold start. The app holds updates until it is ready, so it should still arrive; check the logs if it does not. |
-| Telegram `getWebhookInfo` shows `403` | `TELEGRAM_WEBHOOK_SECRET` differs from the one the app registered. Fix the variable and restart. |
-
-> **Only one host should run the bot at a time.** Every host registers its own URL as the Telegram webhook on start. Stop the old service (Railway, Render, etc.) before using AppSail.
-
----
-
 ## Deployment (Railway or Render)
 
 The repo ships a `Dockerfile` (multi-stage: compile TypeScript, then a slim production image running as a non-root user) and a `render.yaml` blueprint. Both platforms give you HTTPS automatically, which Telegram's webhook requires.
 
-**Use an always-on instance and exactly one replica.** A sleeping or scaled-to-zero service misses messages, and the update dedupe, per-chat queue and AI rate limit are in memory (see [Security](#12-security)). Check each platform's current pricing for the cheapest always-on plan.
+**Run exactly one instance.** The update dedupe, per-chat queue and AI rate limit are in memory (see [Security](#12-security)), so a second instance would break them. A free instance that sleeps is fine for a personal bot (see [Render free tier](#render-free-tier)), but the first message after a quiet period is slow. Check each platform's current pricing if you want an always-on plan.
 
 ### Before you deploy
 1. **Database:** run the Telegram section of [`schema.sql`](schema.sql) in the Supabase SQL editor. The app checks all six tables at startup and exits with a clear message if one is missing.
@@ -563,9 +507,29 @@ The repo ships a `Dockerfile` (multi-stage: compile TypeScript, then a slim prod
 4. Keep **1 replica**. Optionally set the health check path to `/health`.
 
 ### Render
-1. **New → Blueprint** and select this repo (it reads `render.yaml`), or create a **Web Service** with runtime **Docker**.
-2. Enter the secret values when prompted. Choose an **always-on** instance type (not the free one).
+1. **New → Blueprint** and select this repo (it reads `render.yaml`, which uses the **free** plan), or create a **Web Service** with runtime **Docker** and the Free instance type.
+2. Enter the secret values when prompted: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_KEY` (service-role).
 3. `RENDER_EXTERNAL_URL` is picked up automatically, so `PUBLIC_URL` is not needed. Health check path: `/health`.
+4. Do not add `USE_POLLING`. On Render, polling is outbound traffic only, so the service would still go to sleep and never wake for new messages.
+
+### Render free tier
+Figures below come from [Render's free-instance docs](https://render.com/docs/free); check them again before relying on them.
+
+| Limit | Free instance | What it means for this bot |
+|---|---|---|
+| Instance hours | 750 per month, and sleeping time does not count | More than enough for one small service |
+| Sleep | After 15 minutes with no inbound traffic | The first message after a quiet period waits for a wake-up |
+| Wake-up | About one minute | That message can be slow; later ones are fast |
+| Filesystem | Ephemeral | Fine, nothing is stored locally (all data is in Supabase) |
+| Restarts | Render may restart the service at any time | The in-memory duplicate check resets; a rare duplicate is possible |
+| Scale | One instance only | Matches what the bot needs |
+| Bandwidth / builds | Monthly allowance, amount not stated | A personal bot uses very little; if it runs out with no payment method on file, services can be suspended |
+
+What happens to a message that arrives while the service sleeps: Telegram posts it to your URL, Render wakes the service, and the bot holds the update until it has finished starting, then processes it. How long Telegram waits for the reply before retrying is not something I have verified, so a very slow wake-up could mean the message arrives late.
+
+**Optional: stay awake.** An external monitor (for example UptimeRobot) that requests `https://<your-service>/health` every 14 minutes keeps the instance from sleeping. Always-on is about 744 hours a month, under the 750-hour allowance. This is a workaround, not a guarantee, and Render may still restart the service.
+
+**Paid option:** change `plan: free` to `plan: starter` in `render.yaml` for an always-on instance (check [render.com/pricing](https://render.com/pricing) for the current price).
 
 ### What happens on start
 ```
@@ -595,7 +559,8 @@ Push to the connected branch and the platform redeploys (`autoDeploy` is on in `
 | Deploy crashes immediately | Read the log: a missing variable or the database check names exactly what to fix. |
 | `/health` works but the bot is silent | No webhook registered: the log says "No public URL found". Generate the Railway domain (then redeploy) or set `PUBLIC_URL`. |
 | Telegram reports `403` in `last_error_message` | `TELEGRAM_WEBHOOK_SECRET` changed after the webhook was registered. Redeploy so it is re-registered. |
-| Messages arrive late or twice after idle periods | The instance is sleeping or has several replicas. Use an always-on plan with 1 replica. |
+| First message after a quiet period is slow | The free instance was asleep and is waking (about a minute). Use an uptime monitor on `/health` or the paid plan to avoid it. |
+| Messages arrive twice | The service has more than one instance, or restarted mid-update. Keep exactly one instance. |
 | Bot ignores you | `TELEGRAM_ALLOWED_CHAT_ID` is not your numeric chat ID. The log shows "Ignoring update from chat …". |
 
 ---

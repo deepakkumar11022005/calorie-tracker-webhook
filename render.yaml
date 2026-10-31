@@ -4,8 +4,9 @@ services:
   - type: web
     name: calorie-tracker-bot
     runtime: docker
-    # Needs an always-on instance: free web services sleep, and a sleeping bot misses messages.
-    plan: starter
+    # Free instance: sleeps after ~15 minutes without traffic and takes about a minute
+    # to wake on the next Telegram message. Change to "starter" (paid) for always-on.
+    plan: free
     healthCheckPath: /health
     autoDeploy: true
     envVars:

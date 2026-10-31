@@ -14,8 +14,9 @@ async function main(): Promise<void> {
     });
     ready.catch(() => {}); // reported below; avoids an unhandled-rejection warning
 
-    // Listen first: hosts such as Catalyst AppSail stop an instance that is not
-    // listening within 10 seconds. Updates received meanwhile wait for `ready`.
+    // Listen first: hosts check that the port is open soon after start, and on a
+    // sleeping free-tier instance the first Telegram update is what wakes it up.
+    // Updates received while the bot is still starting wait for `ready`.
     const app = createApp(bot, ready);
     const server = app.listen(config.port, () => console.log(`Server is running on port ${config.port}`));
 

@@ -13,9 +13,8 @@ function safeEqual(a: string | undefined, b: string): boolean {
 
 /**
  * `ready` resolves once the bot is initialised. The server starts listening before
- * that (AppSail kills an instance that is not listening within 10 seconds), and a
- * cold start is often triggered by the very first Telegram update, so updates wait
- * for `ready` instead of being dropped.
+ * that (hosts expect the port to open quickly), and a cold start is often triggered
+ * by the very first Telegram update, so updates wait for `ready` instead of being dropped.
  */
 export function createApp(bot: Bot<BotContext>, ready: Promise<void>) {
     const app = express();
