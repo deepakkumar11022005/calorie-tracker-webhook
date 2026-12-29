@@ -103,6 +103,12 @@ async function handleAwaiting(ctx: BotContext, text: string): Promise<boolean> {
         case 'setting':
             await applySetting(ctx, aw.key, text);
             return true;
+        case 'leftover':
+            await ctx.reply('📸 Please send a <b>photo</b> of the leftover food on your plate.', {
+                parse_mode: 'HTML',
+                reply_markup: cancelKb(),
+            });
+            return true;
         case 'add_item':
             await addFoodFromText(ctx, aw, text);
             return true;

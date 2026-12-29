@@ -51,6 +51,7 @@ export async function renderToday(user: User): Promise<{ text: string; kb: Inlin
         .text('⚖️ Log weight', 'lw')
         .text('💡 Suggest', 'sg')
         .row()
+        .text('🍽↩ Log leftovers', 'lo')
         .text('⚙️ Settings', 'st');
     return { text: lines.join('\n'), kb };
 }

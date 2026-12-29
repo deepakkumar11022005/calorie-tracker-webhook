@@ -124,8 +124,13 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
         case 'l':
         case 'L': {
             const toast = await logPending(session, user, a === 'L');
-            await refresh();
-            return toast;
+            if (toast) return toast;
+            await updateSession(sid, { status: 'closed' });
+            const allItems = await listItems(sid);
+            const total = await dayKcal(chatId, localDate(user.tz));
+            const { text, kb } = renderDone(session, allItems, total, user.daily_goal_kcal);
+            await safeEdit(ctx.api, chatId, messageId, text, kb);
+            return;
         }
         case 'u': {
             const item = await getItem(itemId, sid);
@@ -240,6 +245,12 @@ async function route(ctx: BotContext): Promise<string | undefined> {
             await ctx.reply(await suggestMeal(user.daily_goal_kcal - consumed, mealsListString(meals)));
             return;
         }
+
+        // leftover
+        case 'lo':
+            await setAwaiting(user, { type: 'leftover' });
+            await ctx.reply("🍽↩ Send a photo of what's left on your plate and I'll subtract those calories.", { reply_markup: cancelKb() });
+            return;
 
         // settings
         case 'st': {

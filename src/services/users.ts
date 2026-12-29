@@ -5,6 +5,7 @@ export type SettingKey = 'goal' | 'target' | 'start' | 'height' | 'tz';
 export type Awaiting =
     | { type: 'add_item'; sessionId: number }
     | { type: 'edit_item'; sessionId: number; itemId: number }
+    | { type: 'leftover' }
     | { type: 'weight' }
     | { type: 'weight_fix'; pendingId: number; field: 'weight' | 'muscle' | 'fat' }
     | { type: 'setting'; key: SettingKey };

@@ -7,7 +7,7 @@ export interface Session {
     chat_id: number;
     message_id: number | null;
     meal_type: MealType;
-    source: 'photo' | 'text';
+    source: 'photo' | 'text' | 'leftover';
     status: 'open' | 'closed';
     expires_at: string;
 }

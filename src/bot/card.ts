@@ -45,21 +45,30 @@ export function renderCard(
     const sid = session.id;
     const visible = items.filter(i => i.status !== 'removed');
     const removed = items.length - visible.length;
-    const pendingSelected = visible.filter(i => i.status === 'pending' && i.selected);
+    const pending = visible.filter(i => i.status === 'pending');
+    const pendingSelected = pending.filter(i => i.selected);
     const sel = sumItems(pendingSelected);
+    const allSelected = pending.length > 0 && pending.every(i => i.selected);
+    const noneSelected = pending.every(i => !i.selected);
 
+    const isLeftover = session.source === 'leftover';
+    const sourceIcon = isLeftover ? '🍽↩' : session.source === 'photo' ? '📸' : '💬';
     const lines: string[] = [
-        `${session.source === 'photo' ? '📸' : '💬'} <b>${visible.length} item${visible.length === 1 ? '' : 's'}</b> · ${MEAL_EMOJI[session.meal_type]} ${MEAL_LABEL[session.meal_type]}`,
+        `${sourceIcon} <b>${isLeftover ? 'Leftovers' : `${visible.length} item${visible.length === 1 ? '' : 's'}`}</b> · ${MEAL_EMOJI[session.meal_type]} ${MEAL_LABEL[session.meal_type]}`,
         '',
     ];
+    if (isLeftover) lines.push('<i>These items will be subtracted from today.</i>', '');
     visible.forEach((it, n) => {
         const mark = it.status === 'logged' ? '✅' : it.selected ? '☑' : '☐';
-        lines.push(`${mark} ${n + 1}. ${esc(it.dish)} (${esc(qtyLabel(it.qty, it.unit))}) — ${it.kcal} kcal`);
+        lines.push(`${mark} ${n + 1}. ${esc(it.dish)} (${esc(qtyLabel(it.qty, it.unit))}) — ${isLeftover ? '−' : ''}${it.kcal} kcal`);
     });
-    if (visible.length === 0) lines.push('No items left. Add food or press Done.');
-    lines.push('');
-    lines.push(`Selected: <b>${sel.kcal} kcal</b> · ${macroLine(sel)}`);
-    if (o.dayKcal !== null) lines.push(progressLine(o.dayKcal, o.goal));
+    if (visible.length === 0) lines.push('No items yet — add food below.');
+    if (pending.length > 0) {
+        lines.push('');
+        const prefix = isLeftover ? '−' : '';
+        lines.push(`Total: <b>${prefix}${sel.kcal} kcal</b> · ${macroLine(sel)}`);
+        if (o.dayKcal !== null) lines.push(progressLine(isLeftover ? o.dayKcal - sel.kcal : o.dayKcal, o.goal));
+    }
 
     const kb = new InlineKeyboard();
     for (const it of visible) {
@@ -72,11 +81,14 @@ export function renderCard(
                 .row();
         }
     }
-    kb.text('Select all', `a:${sid}`).text('Clear', `c:${sid}`).row();
-    kb.text(`🍽 ${MEAL_LABEL[session.meal_type]} ▾`, `m:${sid}`).text('➕ Add food', `n:${sid}`).row();
+    if (!allSelected && !noneSelected) kb.text('Select all', `a:${sid}`).row();
+    kb.text(`🍽 ${MEAL_LABEL[session.meal_type]} ▾`, `m:${sid}`).text('➕ Add', `n:${sid}`).row();
     if (removed > 0) kb.text(`↩ Restore removed (${removed})`, `r:${sid}`).row();
-    kb.text(`✅ Log selected (${sel.kcal})`, `l:${sid}`).text('Log all', `L:${sid}`).row();
-    kb.text('🏁 Done', `d:${sid}`).text('✖ Cancel', `k:${sid}`);
+    if (isLeftover) {
+        kb.text(`➖ Subtract ${allSelected ? 'all' : 'selected'} (−${sel.kcal})`, `L:${sid}`).text('✖', `k:${sid}`).row();
+    } else {
+        kb.text(`✅ Log ${allSelected ? 'all' : 'selected'} (${sel.kcal} kcal)`, `L:${sid}`).text('✖', `k:${sid}`).row();
+    }
 
     return { text: lines.join('\n'), kb };
 }
@@ -108,15 +120,17 @@ export function renderDone(
     const logged = items.filter(i => i.status === 'logged');
     if (logged.length === 0) return { text: 'Nothing was logged.' };
 
+    const isLeftover = session.source === 'leftover';
     const sum = sumItems(logged);
+    const displayKcal = isLeftover ? -sum.kcal : sum.kcal;
     const lines = [
-        `✅ <b>${MEAL_LABEL[session.meal_type]} logged</b>`,
-        ...logged.map(i => `• ${esc(i.dish)} (${esc(qtyLabel(i.qty, i.unit))}) — ${i.kcal} kcal`),
+        isLeftover ? `➖ <b>Leftovers subtracted</b>` : `✅ <b>${MEAL_LABEL[session.meal_type]} logged</b>`,
+        ...logged.map(i => `• ${esc(i.dish)} (${esc(qtyLabel(i.qty, i.unit))}) — ${isLeftover ? '−' : ''}${i.kcal} kcal`),
         '',
-        `This meal: <b>${sum.kcal} kcal</b> · ${macroLine(sum)}`,
+        `${isLeftover ? 'Subtracted' : 'This meal'}: <b>${isLeftover ? '−' : ''}${sum.kcal} kcal</b> · ${macroLine(sum)}`,
         progressLine(totalKcalToday, goal),
     ];
-    const kb = new InlineKeyboard().text('↩ Undo meal', `um:${session.id}`).text('📅 Today', 'td');
+    const kb = new InlineKeyboard().text('↩ Undo', `um:${session.id}`).text('📅 Today', 'td');
     return { text: lines.join('\n'), kb };
 }
 
@@ -194,15 +208,16 @@ export async function logPending(session: Session, user: User, all: boolean): Pr
     if (chosen.length === 0) return 'Select at least one item first';
 
     const date = localDate(user.tz);
+    const isLeftover = session.source === 'leftover';
     const saved = await insertMeals(
         chosen.map(i => ({
             chat_id: user.chat_id,
-            dish: i.dish,
+            dish: isLeftover ? `↩ ${i.dish} (leftover)` : i.dish,
             qty_label: qtyLabel(i.qty, i.unit),
-            kcal: i.kcal,
-            protein_g: i.protein_g,
-            carbs_g: i.carbs_g,
-            fat_g: i.fat_g,
+            kcal: isLeftover ? -i.kcal : i.kcal,
+            protein_g: isLeftover ? -i.protein_g : i.protein_g,
+            carbs_g: isLeftover ? -i.carbs_g : i.carbs_g,
+            fat_g: isLeftover ? -i.fat_g : i.fat_g,
             meal_type: session.meal_type,
             source: session.source,
             local_date: date,

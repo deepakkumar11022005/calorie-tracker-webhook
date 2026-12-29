@@ -194,6 +194,38 @@ Return that single item with the new "qty" and "unit" and the TOTAL kcal, protei
     return sanitizeItem({ ...json, dish: item.dish });
 }
 
+/** Analyzes a photo of a plate with leftover food and estimates what remains uneaten. */
+export async function analyzeLeftoverPhoto(image: Buffer, mimeType: string, hint?: string): Promise<FoodItem[]> {
+    const hintLine = hint ? `The user's caption: "${hint.slice(0, 200)}".` : '';
+
+    const prompt = `The user already logged a meal and could not finish everything. This photo shows the REMAINING food left on the plate.
+${hintLine}
+Estimate every distinct leftover food item visible. Only list food that is STILL ON THE PLATE — not what was eaten.
+
+LEFTOVER ANALYSIS INSTRUCTIONS:
+1. Identify each remaining food item separately.
+2. Estimate the REMAINING quantity — e.g. "half a dosa left", "about 1/3 cup rice remaining", "2 idlis untouched".
+3. If a plate looks mostly empty with just scraps/smears, estimate very low calories.
+4. If the plate is nearly full, most of the original portion remains.
+5. Look at bite marks, torn pieces, and empty spots to judge how much was eaten vs left.
+
+${ITEM_RULES}`;
+
+    const schema = {
+        type: Type.OBJECT,
+        properties: {
+            items: { type: Type.ARRAY, items: foodItemSchema },
+        },
+        required: ['items'],
+    };
+
+    const json = await generateJson(
+        [{ role: 'user', parts: [{ inlineData: { data: image.toString('base64'), mimeType } }, { text: prompt }] }],
+        schema,
+    );
+    return sanitizeItems(json?.items);
+}
+
 async function generateText(prompt: string): Promise<string> {
     const res = await withRetry(() => ai.models.generateContent({ model: config.geminiModel, contents: prompt, config: { ...fast } }));
     return (res.text ?? '').trim();

@@ -1,6 +1,10 @@
 -- SQL Schema for Telegram Calorie Tracker
 -- Run this in the Supabase SQL editor.
 -- The backend uses the Supabase service-role key, which bypasses RLS.
+--
+-- MIGRATION: if upgrading from an earlier version, run this to allow leftover subtraction:
+--   ALTER TABLE public.tg_session_items DROP CONSTRAINT tg_session_items_kcal_check;
+--   ALTER TABLE public.tg_meals DROP CONSTRAINT tg_meals_kcal_check;
 
 create table if not exists public.tg_users (
     chat_id bigint primary key,
@@ -31,7 +35,7 @@ create table if not exists public.tg_session_items (
     dish text not null,
     qty numeric not null default 1,
     unit text not null default 'serving',
-    kcal integer not null check (kcal >= 0),
+    kcal integer not null,
     protein_g numeric not null default 0,
     carbs_g numeric not null default 0,
     fat_g numeric not null default 0,
@@ -46,7 +50,7 @@ create table if not exists public.tg_meals (
     chat_id bigint not null references public.tg_users(chat_id) on delete cascade,
     dish text not null,
     qty_label text,
-    kcal integer not null check (kcal >= 0),
+    kcal integer not null,
     protein_g numeric not null default 0,
     carbs_g numeric not null default 0,
     fat_g numeric not null default 0,

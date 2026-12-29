@@ -1,4 +1,4 @@
-import { analyzePhoto, PhotoKind } from '../services/gemini';
+import { analyzeLeftoverPhoto, analyzePhoto, PhotoKind } from '../services/gemini';
 import { addItems, getSession, isExpired } from '../services/sessions';
 import { allowAiCall, downloadTelegramFile } from '../services/telegramFiles';
 import { setAwaiting } from '../services/users';
@@ -39,6 +39,17 @@ export async function handlePhoto(ctx: BotContext): Promise<void> {
         const image = await downloadTelegramFile(ctx.api, fileId);
         const caption = msg.caption?.trim();
         const aw = user.awaiting;
+
+        if (aw?.type === 'leftover') {
+            const items = await analyzeLeftoverPhoto(image, mime, caption);
+            await setAwaiting(user, null);
+            if (items.length === 0) {
+                await safeEdit(ctx.api, user.chat_id, placeholderId, "I couldn't spot any leftover food. The plate looks clean!");
+                return;
+            }
+            await createCard(ctx, items, 'leftover', placeholderId);
+            return;
+        }
 
         let forced: PhotoKind | undefined;
         if (aw?.type === 'add_item') forced = 'food';
