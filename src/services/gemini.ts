@@ -31,15 +31,39 @@ const foodItemSchema = {
         dish: { type: Type.STRING },
         qty: { type: Type.NUMBER },
         unit: { type: Type.STRING },
+        size: { type: Type.STRING, enum: ['small', 'medium', 'large'] },
+        prep_method: { type: Type.STRING },
         kcal: { type: Type.NUMBER },
         protein_g: { type: Type.NUMBER },
         carbs_g: { type: Type.NUMBER },
         fat_g: { type: Type.NUMBER },
     },
-    required: ['dish', 'qty', 'unit', 'kcal', 'protein_g', 'carbs_g', 'fat_g'],
+    required: ['dish', 'qty', 'unit', 'size', 'prep_method', 'kcal', 'protein_g', 'carbs_g', 'fat_g'],
 };
 
-const ITEM_RULES = `For each distinct food item give: "dish" (name only, no quantity), "qty" (number of units), "unit" (e.g. "pieces", "bowl", "cup", "g", "serving"), and the TOTAL kcal, protein_g, carbs_g and fat_g for that quantity. Use typical Indian portion sizes when the food is Indian.`;
+const ITEM_RULES = `For each distinct food item return:
+- "dish": name only (no quantity or size words).
+- "qty": count of that item.
+- "unit": e.g. "pieces", "bowl", "cup", "g", "serving".
+- "size": "small", "medium" or "large" — judge from the image or description. A small dosa ≈ 6-7 inches, a large one ≈ 10-12 inches. A small bowl ≈ 150 ml, a large bowl ≈ 400 ml.
+- "prep_method": how it was cooked — e.g. "oil roasted", "deep fried", "steamed", "dry roasted", "ghee roasted", "boiled", "raw", "shallow fried", "tandoor". This MUST affect the calorie count.
+- "kcal", "protein_g", "carbs_g", "fat_g": TOTAL for that qty × size × prep_method.
+
+CRITICAL calorie adjustment rules:
+1. SIZE matters: a large dosa has ~2× the batter of a small one → ~2× the base calories. Scale every item by its actual size, not a fixed "1 dosa = X kcal".
+2. OIL/GHEE matters: a crispy oil-roasted dosa adds 80-120 kcal of oil vs a dry-roast dosa. If the food looks oily/shiny/glistening, add oil calories. Deep fried items absorb 15-25% of their weight in oil.
+3. PREPARATION matters: poori (deep fried) ≈ 150 kcal vs plain chapati (dry) ≈ 100 kcal. Vada (deep fried) vs idli (steamed) — same base but very different calories.
+4. ACCOMPANIMENTS: count visible chutneys, sambar, dal, curry, raita separately. A bowl of sambar ≈ 100-150 kcal, coconut chutney ≈ 50-80 kcal per serving.
+
+Indian food reference ranges (medium size, adjust up/down for large/small):
+- Idli (steamed): 40-50 kcal each
+- Plain dosa (dry roast): 100-120 kcal | Masala dosa (oil roast): 200-250 kcal | Ghee roast dosa: 250-300 kcal
+- Chapati/roti (dry): 90-110 kcal | Paratha (oil/ghee): 200-280 kcal | Poori (deep fried): 140-170 kcal
+- Rice (1 cup cooked): 200-220 kcal | Biryani rice (1 cup): 280-350 kcal
+- Sambar (1 bowl): 100-150 kcal | Rasam (1 bowl): 50-70 kcal
+- Sabzi/curry varies hugely: dry sabzi 80-120 kcal/serving, gravy curry 150-250 kcal/serving
+- Vada (deep fried): 130-170 kcal each | Bonda: 150-180 kcal each
+These are guidelines — adjust based on what you actually see.`;
 
 async function generateJson(contents: unknown, schema: unknown): Promise<any> {
     const res = await withRetry(() =>
@@ -78,7 +102,16 @@ export async function analyzePhoto(image: Buffer, mimeType: string, hint?: strin
 
     const prompt = `Classify the image as "food" (a meal, dish or drink), "body_scan" (a screen or printout of a body-composition analyser such as InBody, or a weighing-scale display), or "unclear".
 ${forcedLine} ${hintLine}
-If "food": list every distinct item separately in "items". ${ITEM_RULES}
+If "food": list every distinct item separately in "items".
+
+PHOTO ANALYSIS INSTRUCTIONS — look carefully at:
+1. SIZE: Compare items to the plate, bowl or hand if visible. Count how many items are present. Estimate if each item is small, medium or large.
+2. COOKING METHOD: Look for oil sheen, glistening surface, golden-brown frying, charred marks, crispy edges, puffiness (fried vs steamed vs dry). An oily dosa glistens; a dry-roast one looks matte.
+3. THICKNESS & DENSITY: A thick paratha has more flour and ghee than a thin chapati. Stuffed items (aloo paratha, masala dosa) have more calories than plain ones.
+4. ACCOMPANIMENTS: Identify every side dish, chutney, sambar, pickle, raita, dal visible on the plate — each is a separate item.
+5. QUANTITY: If you see 3 idlis, qty=3. If you see a large heap of rice, estimate in cups.
+
+${ITEM_RULES}
 If "body_scan": fill "body" by reading the values exactly as displayed: weight in kg, skeletal muscle mass in kg, percent body fat, and height in cm. Use null for anything that is not clearly legible. Never guess, infer or calculate a value.`;
 
     const schema = {
@@ -131,7 +164,11 @@ export async function parseTextMessage(text: string, forceFood = false): Promise
 - "log_food": the user says they ate/drank something or explicitly asks to log it (e.g. "ate 2 dosa and chutney", "log a coffee").${forceFood ? ' The user is describing food to add, so treat it as log_food.' : ''}
 - "question": a question or request for advice/summary (including "how many calories in a banana?" - asking is NOT logging).
 - "other": anything else.
-Only for "log_food" fill "items". ${ITEM_RULES}
+Only for "log_food" fill "items".
+
+Pay attention to size and preparation cues in the message: "big dosa" → large, "small cup" → small, "oily paratha" → oil/ghee roasted, "plain roti" → dry, "fried egg" → shallow fried. If no size is mentioned, assume medium. If no method is mentioned, use the most common preparation for that dish.
+
+${ITEM_RULES}
 
 Message: "${text.slice(0, 500)}"`;
 
