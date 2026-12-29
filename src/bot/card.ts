@@ -134,9 +134,9 @@ export function renderDone(
     return { text: lines.join('\n'), kb };
 }
 
-/** Builds the card (or the edit view) from the current database state. */
-export async function buildCard(session: Session, user: User, editItemId?: number): Promise<{ text: string; kb: InlineKeyboard }> {
-    const items = await listItems(session.id);
+/** Builds the card (or the edit view). Pass prefetched items to skip a DB round trip. */
+export async function buildCard(session: Session, user: User, editItemId?: number, prefetchedItems?: SessionItem[]): Promise<{ text: string; kb: InlineKeyboard }> {
+    const items = prefetchedItems ?? await listItems(session.id);
     if (editItemId !== undefined) {
         const item = items.find(i => i.id === editItemId);
         if (item && item.status === 'pending') return renderEdit(session, item);
@@ -146,8 +146,8 @@ export async function buildCard(session: Session, user: User, editItemId?: numbe
     return renderCard(session, items, { goal: user.daily_goal_kcal, dayKcal: kcal });
 }
 
-export async function refreshCard(api: Api, session: Session, user: User, messageId: number, editItemId?: number): Promise<void> {
-    const { text, kb } = await buildCard(session, user, editItemId);
+export async function refreshCard(api: Api, session: Session, user: User, messageId: number, editItemId?: number, prefetchedItems?: SessionItem[]): Promise<void> {
+    const { text, kb } = await buildCard(session, user, editItemId, prefetchedItems);
     await safeEdit(api, user.chat_id, messageId, text, kb);
 }
 

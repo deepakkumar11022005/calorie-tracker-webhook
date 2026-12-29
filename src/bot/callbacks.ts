@@ -6,12 +6,14 @@ import { dayKcal, mealsForDay, softDeleteMeals } from '../services/meals';
 import {
     getItem,
     getSession,
+    getSessionWithItems,
     isExpired,
     listItems,
     updateItem,
     updateItems,
     updateSession,
 } from '../services/sessions';
+import type { Session, SessionItem } from '../services/sessions';
 import { allowAiCall } from '../services/telegramFiles';
 import { SettingKey, setAwaiting } from '../services/users';
 import { removeWeight } from '../services/weights';
@@ -32,48 +34,60 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
     const user = ctx.user;
     const chatId = user.chat_id;
     const sid = Number(p[0]);
-    const session = await getSession(sid, chatId);
+    const result = await getSessionWithItems(sid, chatId);
 
-    if (!session) {
+    if (!result) {
         await safeEdit(ctx.api, chatId, messageId, 'This menu no longer exists.');
         return 'Menu not found';
     }
+    const { session, items } = result;
     if (a !== 'um' && (session.status !== 'open' || isExpired(session))) {
         await safeEdit(ctx.api, chatId, messageId, '⌛ This menu has expired. Send the photo again to log it.');
         return 'Menu expired';
     }
 
-    const refresh = async (editItemId?: number): Promise<undefined> => {
-        await refreshCard(ctx.api, session, user, messageId, editItemId);
+    const findItem = (id: number) => items.find(i => i.id === id && i.session_id === sid) ?? null;
+    const refresh = async (editItemId?: number, freshItems?: SessionItem[]): Promise<undefined> => {
+        await refreshCard(ctx.api, session, user, messageId, editItemId, freshItems);
     };
     const itemId = Number(p[1]);
 
     switch (a) {
         case 't': {
-            const item = await getItem(itemId, sid);
-            if (item && item.status === 'pending') await updateItem(item.id, { selected: !item.selected });
-            return refresh();
+            const item = findItem(itemId);
+            if (item && item.status === 'pending') {
+                item.selected = !item.selected;
+                await updateItem(item.id, { selected: item.selected });
+            }
+            return refresh(undefined, items);
         }
         case 'a': {
-            const items = await listItems(sid);
-            await updateItems(items.filter(i => i.status === 'pending').map(i => i.id), { selected: true });
-            return refresh();
+            const pending = items.filter(i => i.status === 'pending');
+            await updateItems(pending.map(i => i.id), { selected: true });
+            for (const i of pending) i.selected = true;
+            return refresh(undefined, items);
         }
         case 'c': {
-            const items = await listItems(sid);
-            await updateItems(items.filter(i => i.status === 'pending').map(i => i.id), { selected: false });
-            return refresh();
+            const pending = items.filter(i => i.status === 'pending');
+            await updateItems(pending.map(i => i.id), { selected: false });
+            for (const i of pending) i.selected = false;
+            return refresh(undefined, items);
         }
         case 'x': {
-            const item = await getItem(itemId, sid);
+            const item = findItem(itemId);
             if (item?.status === 'logged') return 'Use ↩ Undo for logged items';
-            if (item) await updateItem(item.id, { status: 'removed', selected: false });
-            return refresh();
+            if (item) {
+                item.status = 'removed';
+                item.selected = false;
+                await updateItem(item.id, { status: 'removed', selected: false });
+            }
+            return refresh(undefined, items);
         }
         case 'r': {
-            const items = await listItems(sid);
-            await updateItems(items.filter(i => i.status === 'removed').map(i => i.id), { status: 'pending', selected: true });
-            return refresh();
+            const removed = items.filter(i => i.status === 'removed');
+            await updateItems(removed.map(i => i.id), { status: 'pending', selected: true });
+            for (const i of removed) { i.status = 'pending'; i.selected = true; }
+            return refresh(undefined, items);
         }
         case 'm': {
             const { text, kb } = renderMealPicker(session);
@@ -81,18 +95,18 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
             return;
         }
         case 'mt': {
-            if (!(MEAL_TYPES as string[]).includes(p[1])) return refresh();
+            if (!(MEAL_TYPES as string[]).includes(p[1])) return refresh(undefined, items);
             session.meal_type = p[1] as MealType;
             await updateSession(sid, { meal_type: session.meal_type });
-            return refresh();
+            return refresh(undefined, items);
         }
         case 'e':
-            return refresh(itemId);
+            return refresh(itemId, items);
         case 'b':
-            return refresh();
+            return refresh(undefined, items);
         case 's': {
-            const item = await getItem(itemId, sid);
-            if (!item || item.status !== 'pending') return refresh();
+            const item = findItem(itemId);
+            if (!item || item.status !== 'pending') return refresh(undefined, items);
             const op = p[2];
             let factor = 1;
             if (op === 'h') factor = 0.5;
@@ -103,13 +117,14 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
                 if (newQty <= 0) return 'Already at the minimum';
                 factor = newQty / item.qty;
             }
-            const s = scaleItem(item, factor);
-            await updateItem(item.id, { qty: s.qty, kcal: s.kcal, protein_g: s.protein_g, carbs_g: s.carbs_g, fat_g: s.fat_g });
-            return refresh(item.id);
+            const scaled = scaleItem(item, factor);
+            Object.assign(item, scaled);
+            await updateItem(item.id, { qty: scaled.qty, kcal: scaled.kcal, protein_g: scaled.protein_g, carbs_g: scaled.carbs_g, fat_g: scaled.fat_g });
+            return refresh(item.id, items);
         }
         case 'ty': {
-            const item = await getItem(itemId, sid);
-            if (!item || item.status !== 'pending') return refresh();
+            const item = findItem(itemId);
+            if (!item || item.status !== 'pending') return refresh(undefined, items);
             await setAwaiting(user, { type: 'edit_item', sessionId: sid, itemId: item.id });
             await ctx.reply(`⌨️ How much <b>${esc(item.dish)}</b>? e.g. 3, 150 g, or 1/2 bowl`, {
                 parse_mode: 'HTML',
@@ -133,16 +148,18 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
             return;
         }
         case 'u': {
-            const item = await getItem(itemId, sid);
+            const item = findItem(itemId);
             if (item?.status === 'logged' && item.meal_id) {
                 await softDeleteMeals(chatId, [item.meal_id]);
+                item.status = 'pending';
+                item.selected = true;
+                item.meal_id = null;
                 await updateItem(item.id, { status: 'pending', selected: true, meal_id: null });
             }
-            return refresh();
+            return refresh(undefined, items);
         }
         case 'd': {
             await updateSession(sid, { status: 'closed' });
-            const items = await listItems(sid);
             const total = await dayKcal(chatId, localDate(user.tz));
             const { text, kb } = renderDone(session, items, total, user.daily_goal_kcal);
             await safeEdit(ctx.api, chatId, messageId, text, kb);
@@ -150,7 +167,7 @@ async function sessionAction(ctx: BotContext, a: string, p: string[], messageId:
         }
         case 'k': {
             await updateSession(sid, { status: 'closed' });
-            const logged = (await listItems(sid)).filter(i => i.status === 'logged').length;
+            const logged = items.filter(i => i.status === 'logged').length;
             await safeEdit(
                 ctx.api,
                 chatId,
@@ -178,7 +195,10 @@ async function route(ctx: BotContext): Promise<string | undefined> {
     const chatId = user.chat_id;
     const [a, ...p] = data.split(':');
 
-    if (SESSION_ACTIONS.has(a)) return sessionAction(ctx, a, p, messageId);
+    if (SESSION_ACTIONS.has(a)) {
+        ctx.answerCallbackQuery().catch(() => {});
+        return sessionAction(ctx, a, p, messageId);
+    }
 
     switch (a) {
         case 'z':

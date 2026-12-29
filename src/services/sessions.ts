@@ -41,6 +41,18 @@ export async function getSession(id: number, chatId: number): Promise<Session | 
     return (data as Session | null) ?? null;
 }
 
+export async function getSessionWithItems(id: number, chatId: number): Promise<{ session: Session; items: SessionItem[] } | null> {
+    const [sRes, iRes] = await Promise.all([
+        db.from('tg_log_sessions').select('*').eq('id', id).eq('chat_id', chatId).maybeSingle(),
+        db.from('tg_session_items').select('*').eq('session_id', id).order('idx', { ascending: true }),
+    ]);
+    fail(sRes.error);
+    fail(iRes.error);
+    const session = sRes.data as Session | null;
+    if (!session) return null;
+    return { session, items: (iRes.data ?? []) as SessionItem[] };
+}
+
 export async function updateSession(id: number, patch: Partial<Pick<Session, 'message_id' | 'meal_type' | 'status'>>): Promise<void> {
     const { error } = await db.from('tg_log_sessions').update(patch).eq('id', id);
     fail(error);
